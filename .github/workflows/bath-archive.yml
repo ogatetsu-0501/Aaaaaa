@@ -1,0 +1,69 @@
+name: Bath photo private archive
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/bath-archive.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: housing-search
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Verify photo collection helpers
+        run: python -m unittest tools.test_photo_probe -v
+      - name: Restore verified photo URLs
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-photo-review
+          run-id: 48553709043
+          github-token: ${{ github.token }}
+          path: restored
+      # 確認済みの画像URLだけを取得。306号室等の対象外は既存処理で除外。
+      - name: Download bathroom photos and create ZIP
+        run: python -m tools.download_bath_photos restored/photo-probe.csv
+      # 公開リポジトリには平文ZIPや写真をアップロードしない。
+      # 復号用秘密鍵はCI・GitHubには渡さず、公開証明書のみで暗号化する。
+      - name: Encrypt archive for private delivery
+        if: ${{ always() && hashFiles('local/bath-photos.zip') != '' }}
+        id: encrypt
+        run: |
+          set -euo pipefail
+          mkdir -p encrypted
+          python -m zipfile -t local/bath-photos.zip
+          openssl cms -encrypt -binary -aes-256-gcm \
+            -in local/bath-photos.zip -outform DER \
+            -out encrypted/bath-photos.zip.cms \
+            tools/bath-archive-recipient.pem
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from zipfile import ZipFile
+          with ZipFile("local/bath-photos.zip") as archive:
+              names = archive.namelist()
+          report = {"expected-images": 170, "archived-images": len(names)}
+          Path("encrypted/archive-report.json").write_text(json.dumps(report), encoding="utf-8")
+          print(report)
+          PY
+      - name: Upload encrypted archive only
+        if: ${{ always() && steps.encrypt.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: bath-photos-private
+          path: encrypted/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove temporary plaintext images
+        if: always()
+        run: rm -rf local/bath-photos local/bath-photos.zip
