@@ -14,8 +14,13 @@ on:
         default: '10'
         required: true
         type: string
+      checkpoint-run-id:
+        description: 'Previous run ID to resume (optional)'
+        required: false
+        type: string
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: housing-search
   cancel-in-progress: false
@@ -30,10 +35,23 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
+      - name: Restore previous checkpoint
+        if: ${{ inputs.checkpoint-run-id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: housing-results
+          run-id: ${{ inputs.checkpoint-run-id }}
+          github-token: ${{ github.token }}
+          path: restored
+      - name: Restore checkpoint only
+        if: ${{ inputs.checkpoint-run-id != '' }}
+        run: |
+          mkdir -p local
+          cp restored/local/commute-checkpoint.json local/commute-checkpoint.json
       - name: Search (bounded)
         env:
           REQUEST_LIMIT: ${{ inputs.max-requests || '5' }}
-        run: python -m housing.commute
+        run: python -m housing.crawl
       - name: Save results and checkpoint
         if: always()
         uses: actions/upload-artifact@v4
@@ -41,6 +59,6 @@ jobs:
           name: housing-results
           path: |
             output/
-            local/checkpoint.json
+            local/commute-checkpoint.json
           if-no-files-found: warn
           retention-days: 7

@@ -139,6 +139,10 @@ def evaluate_sample(client, markup, url, config, scoring):
     # 詳細と同一掲載IDの一覧情報を比較し、未取得と金額の不一致を記録する。
     detail = parse_detail(client.get(url), url)
     evidence = listing_evidence(markup, url, config["destination"])
+    return evaluate_evidence(detail, evidence, scoring)
+
+def evaluate_evidence(detail, evidence, scoring):
+    # 一覧情報を保存して再開した場合も、サンプルと同じ品質検査を使う。
     merged = merge_listing_evidence(detail, evidence)
     missing = [key for key in CORE_FIELDS if merged.get(key) is None or merged.get(key) == ""]
     conflicts = {key: {"detail": detail[key], "list": evidence[key]}

@@ -25,12 +25,16 @@ def export(state, report):
         merged = dict(row)
         merged.update(reviews.get(url, {}))
         merged["url"] = url
-        rows.append(evaluate(merged, config))
+        evaluated = evaluate(merged, config)
+        # 取得品質に問題がある物件は自動確定候補から外し、全件出力に残す。
+        if evaluated.get("data-quality-pending"):
+            evaluated["pending"].append("data-quality")
+        rows.append(evaluated)
     rows.sort(key=lambda row: (bool(row["pending"]), row["deductions"], row["known-monthly-yen"]))
     candidates = [row for row in rows if row["candidate"]]
     report.update({"evaluated": len(rows), "candidates": len(candidates),
                    "confirmed-candidates": sum(not r["pending"] for r in candidates)})
-    keys = ["name", "address", "url", "known-monthly-yen", "layout", "area", "floor", "stars", "deductions", "penalties", "unknown", "pending", "rejected"]
+    keys = ["name", "address", "url", "known-monthly-yen", "layout", "area", "floor", "walk-minutes", "commute-minutes", "commute-transfers", "rent-yen", "management-yen", "parking-yen", "stars", "deductions", "penalties", "unknown", "pending", "rejected", "data-quality-pending"]
     for name, group in (("all", rows), ("candidates", candidates)):
         write(Path(f"output/{name}.json"), group)
         with Path(f"output/{name}.csv").open("w", encoding="utf-8-sig", newline="") as f:
