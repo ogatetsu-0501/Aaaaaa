@@ -53,6 +53,15 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(row["work"], 4.5)
         self.assertEqual(row["parking-yen"], 8000)
         self.assertTrue(row["washlet"])
+    def test_real_label_variants(self):
+        markup = '<h1 class="property_view_title">Test</h1><table><tr><th>構造</th><td>鉄筋コン</td><th>間取り</th><td>2LDK</td></tr><tr><th>駅徒歩</th><td>駅 歩9分</td></tr></table><div><span class="property_view_note-emphasis">8.5</span>万円</div><div id="bkdt-option"><ul class="inline_list"><li>温水洗浄便座</li></ul></div>'
+        row = parse_detail(markup, "https://suumo.jp/chintai/bc_123/")
+        self.assertEqual(row["structure"], "鉄筋コン")
+        self.assertEqual(row["rent-yen"], 85000)
+        self.assertEqual(row["walk-minutes"], 9)
+        self.assertTrue(row["washlet"])
+        result = evaluate(dict(BASE, structure=row["structure"]), CONFIG)
+        self.assertEqual(result["stars"], 5)
     def test_invalid_list(self):
         with self.assertRaises(StopSearch):
             parse_list("<h1>blocked</h1>", "https://suumo.jp/chintai/")

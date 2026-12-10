@@ -16,7 +16,7 @@ def evaluate(row, config):
             pending.append(key)
             check(key, None, 0)
     structure = row.get("structure")
-    required("structure", None if not structure else bool(re.search(r"RC|SRC|鉄筋コンクリート|鉄骨鉄筋コンクリート", structure, re.I)))
+    required("structure", None if not structure else bool(re.search(r"\b(?:RC|SRC)\b|鉄筋コン", structure, re.I)))
     match = re.match(r"(\d+)\s*(?:S)?(?:LDK|DK|K)", row.get("layout") or "", re.I)
     required("layout", None if not match else int(match[1]) >= 2)
     for key in ("two-person", "parking", "washer-pan"):

@@ -74,9 +74,18 @@ def parse_detail(html, url):
             fields.setdefault(clean(label.get_text()), clean(value.get_text(" ")))
     name = soup.select_one("h1.section_h1-header-title, h1")
     rent = soup.select_one(".property_view_note-emphasis")
-    if not name or not fields.get("建物構造"):
+    # SUUMOでは概要表の構造欄が「構造」と表示される場合がある。
+    structure = fields.get("構造") or fields.get("建物構造")
+    if not name or not structure:
+        print("Detail diagnostics: heading=" + str(bool(name)) + ", labels=" + repr(sorted(fields)))
         raise StopSearch("detail-parse-failed")
-    cost = amount(rent.get_text(strip=True)) if rent else amount(fields.get("賃料"))
+    cost = amount(rent.get_text(strip=True)) if rent else None
+    if cost is None and rent:
+        # 金額と単位が別要素の場合は親要素も確認する。
+        match = re.search(r"(\d+(?:\.\d+)?)\s*万円", clean(rent.parent.get_text(" ")))
+        cost = amount(match[0]) if match else None
+    if cost is None:
+        cost = amount(fields.get("賃料"))
     fee = amount(fields.get("管理費・共益費") or fields.get("管理費"))
     if fee is None:
         node = soup.select_one(".property_view_note-list, .property_view_note")
@@ -85,7 +94,7 @@ def parse_detail(html, url):
     parking = fields.get("駐車場", "")
     m = re.search(r"([\d,.]+(?:万円|円))", parking)
     parking_yen = amount(m[1]) if m else (0 if "無料" in parking else None)
-    node = soup.select_one(".featurelist")
+    node = soup.select_one("#bkdt-option ul.inline_list, .featurelist")
     features = clean(node.get_text(" ")) if node else ""
     conditions = fields.get("条件", "")
     layout = fields.get("間取り", "")
@@ -95,15 +104,15 @@ def parse_detail(html, url):
     japanese = sorted([float(x) for x in re.findall(r"和(?:室)?\s*(\d+(?:\.\d+)?)", rooms)], reverse=True)
     shared = number(rooms, r"(?:LDK|DK|K)\s*(\d+(?:\.\d+)?)")
     allocated = western + japanese
-    access = fields.get("交通", "")
+    access = fields.get("駅徒歩") or fields.get("交通", "")
     transport = soup.select_one(".property_view_detail")
     walk = number(access or (transport.get_text(" ") if transport else ""), r"歩\s*(\d+)分")
     return {"url": url, "name": clean(name.get_text()), "address": fields.get("所在地"),
-        "structure": fields.get("建物構造"), "layout": layout, "area": number(fields.get("専有面積"), r"(\d+(?:\.\d+)?)"),
+        "structure": structure, "layout": layout, "area": number(fields.get("専有面積"), r"(\d+(?:\.\d+)?)"),
         "rent-yen": cost, "management-yen": fee, "parking-yen": parking_yen,
         "parking": False if parking in ("無", "なし", "無し") else True if parking_yen is not None else None,
         "two-person": False if re.search(r"二人入居不可|2人入居不可|単身者限定", conditions) else True if re.search(r"二人入居可|2人入居可", conditions) else None,
-        "floor": number(fields.get("階建") or fields.get("所在階"), r"(\d+)階"),
+        "floor": number(fields.get("所在階") or fields.get("階建"), r"(\d+)階"),
         "walk-minutes": walk, "western-count": len(western) if allocated else None,
         "bed": allocated[0] if len(allocated) >= 2 else None, "work": allocated[1] if len(allocated) >= 2 else None,
         "shared": shared + sum(allocated[2:]) if shared is not None and len(allocated) >= 2 else None,

@@ -78,7 +78,11 @@ def main():
         while state["pages"] or state["details"]:
             if state["details"]:
                 url = state["details"][0]
-                state["rows"][url] = parse_detail(client.get(url), url)
+                row = parse_detail(client.get(url), url)
+                state["rows"][url] = row
+                # 小規模テストで必要項目が取得できたかを確認する。
+                keys = ("structure", "layout", "rent-yen", "management-yen", "parking-yen", "area", "floor", "walk-minutes", "western-count", "washlet", "washer-pan")
+                print(json.dumps({"detail-url": url, "fields": {key: row.get(key) for key in keys}}, ensure_ascii=False))
                 state["seen-details"].append(url)
                 state["details"].pop(0)
             else:
