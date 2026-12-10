@@ -21,3 +21,5 @@ output/ に全件・星4以上のJSON/CSV/HTMLとreport.json。必須条件未�
 岩本町7件・秋葉原2件の利用者確認済み転送掲載IDは確認済み対象外として記録します。秋葉原の一覧にも含まれる場合は再取得せず、未確認の保留と区別します。結果には両駅の統合件数も出力します。
 
 浴槽の色は手動レビュー local/reviews.json の掲載URLごとに silver-bathtub を true（銀色）、false（銀色ではない）、null（未確認）で記録します。true は評価の上限を星3とし、星4以上の候補から外します。未確認に追加減点は行いません。CSV/JSONに判定値と評価上限を出力します。
+
+候補写真の確認は Candidate photo review ワークフローで実行します。候補ごとに浴室・間取り図・キッチン・洗濯機置き場の各1枚を検証し、重複URLは1回のみ取得します。公開CIでは画像本体を保存せず、出力JSON/CSVにURL、取得結果、空欄の手動判定列を保存します。画像からの評価は別工程です。個人PCでは `python -m tools.photo_probe --candidates output/candidates.json --report local/photo-review.json --count 0 --local-images local/photos` により利用条件の範囲内で保存できます。拒否や連続サーバー異常で停止します。

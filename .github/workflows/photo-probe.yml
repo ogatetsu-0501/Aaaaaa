@@ -1,4 +1,4 @@
-name: Bathroom photo probe
+name: Candidate photo review
 on:
   push:
     paths:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,13 +30,15 @@ jobs:
           run-id: 48550881219
           github-token: ${{ github.token }}
           path: restored
-      - name: Check two bathroom photos without storing image files
-        run: python -m tools.photo_probe --candidates restored/output/candidates.json --report output/photo-probe.json --count 2
+      - name: Check all candidate facility photos without storing image files
+        run: python -m tools.photo_probe --candidates restored/output/candidates.json --report output/photo-probe.json --count 0
       - name: Save probe metadata only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bathroom-photo-probe
-          path: output/photo-probe.json
+          name: candidate-photo-review
+          path: |
+            output/photo-probe.json
+            output/photo-probe.csv
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 7
