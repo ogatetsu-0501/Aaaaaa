@@ -13,13 +13,17 @@ from urllib.parse import urlsplit
 
 VERSION = 2
 ROUTE_FIELDS = ("commute-minutes", "commute-transfers")
+# 利用者が岩本町検索で該当物件なしと確認した地域。秋葉原の検索条件は変更しない。
+EXCLUDED_AREAS = {"岩本町": {"栃木県", "群馬県"}}
 
 def pattern_id(config):
     return config["area-code"] + "-" + config["station-code"]
 
 def selected_patterns(config, destination):
-    # まず岩本町の全都県、将来は秋葉原を追加する。同じ絞り込み条件を使う。
-    return [pattern for pattern in search_patterns(config) if pattern["destination"] == destination]
+    # 明示的に除外された地域だけを省く。別の目的駅には影響させない。
+    excluded = EXCLUDED_AREAS.get(destination, set())
+    return [pattern for pattern in search_patterns(config)
+            if pattern["destination"] == destination and pattern["area"] not in excluded]
 
 def shared_detail(row):
     # 目的駅固有の情報・以前の採点結果は共通キャッシュに入れない。
@@ -125,7 +129,10 @@ def collect(client, state, patterns, checkpoint, deadline=None):
 
 def build_rows(state, scoring):
     # 全取得済みパターンを統合する。駅固有の通勤情報を上書きしない。
-    index = listing_index(state["patterns"].values())
+    # 除外地域の古い保存データは消さず、今回の統合結果からだけ外す。
+    active = [pattern for pattern in state["patterns"].values()
+              if pattern["target"]["area"] not in EXCLUDED_AREAS.get(pattern["target"]["destination"], set())]
+    index = listing_index(active)
     rows, quality = {}, {}
     for url, matches in index.items():
         if url not in state["details"]:
@@ -189,6 +196,9 @@ def main():
     except ValueError as error:
         parser.error(str(error))
     patterns = prepare_patterns(state, config, args.destination)
+    excluded = sorted(EXCLUDED_AREAS.get(args.destination, set()))
+    if excluded:
+        print(f'[対象外] {args.destination}: { "、".join(excluded)}（利用者確認済み）', flush=True)
     scoring = read(Path("config/scoring.json"), {})
     # CIでは6時間の強制終了を避けるため、保存用の余裕時間を確保する。
     budget = os.environ.get("SEARCH_TIME_BUDGET_SECONDS", "").strip()
@@ -196,6 +206,7 @@ def main():
     client = Client(args.limit)
     status = collect(client, state, patterns, CHECKPOINT, deadline)
     report = summarize(state, patterns, status, client.count)
+    report["excluded-areas"] = excluded
     rows, quality = build_rows(state, scoring)
     report["quality-pending"] = sum(row["data-quality-pending"] for row in rows.values())
     Path("output").mkdir(exist_ok=True)

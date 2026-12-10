@@ -23,7 +23,7 @@ class MultiTest(unittest.TestCase):
         old["rows"] = {URL: {"rent-yen": 89000, "commute-minutes": 40, "commute-transfers": 1}}
         state = initialize(old, CONFIG)
         patterns = prepare_patterns(state, CONFIG, "岩本町")
-        self.assertEqual(len(patterns), 7)
+        self.assertEqual(len(patterns), 5)
         self.assertEqual(patterns[0]["pages"], [])
         self.assertEqual(state["details"][URL], {"rent-yen": 89000})
         self.assertEqual(patterns[0]["evidence"][URL]["commute-minutes"], 40)
@@ -79,3 +79,14 @@ class MultiTest(unittest.TestCase):
             status = collect(client, state, [first, second], Path(folder) / "checkpoint.json")
         self.assertEqual(status, "http-403")
         client.get.assert_not_called()
+
+    def test_excluded_areas_are_destination_specific(self):
+        # 岩本町は5都県。未確認の秋葉原側は従来の7都県を維持する。
+        state = initialize(None, CONFIG)
+        first = prepare_patterns(state, CONFIG, "岩本町")
+        second = prepare_patterns(state, CONFIG, "秋葉原")
+        self.assertEqual({p["target"]["area"] for p in first},
+                         {"東京都", "神奈川県", "埼玉県", "千葉県", "茨城県"})
+        self.assertEqual(len(second), 7)
+        self.assertIn("栃木県", {p["target"]["area"] for p in second})
+        self.assertIn("群馬県", {p["target"]["area"] for p in second})
