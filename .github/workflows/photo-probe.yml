@@ -1,0 +1,42 @@
+name: Bathroom photo probe
+on:
+  push:
+    paths:
+      - 'tools/photo_probe.py'
+      - 'tools/test_photo_probe.py'
+      - '.github/workflows/photo-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: housing-search
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest tools.test_photo_probe -v
+      - name: Restore completed search candidates
+        uses: actions/download-artifact@v4
+        with:
+          name: housing-results
+          run-id: 48550881219
+          github-token: ${{ github.token }}
+          path: restored
+      - name: Check two bathroom photos without storing image files
+        run: python -m tools.photo_probe --candidates restored/output/candidates.json --report output/photo-probe.json --count 2
+      - name: Save probe metadata only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bathroom-photo-probe
+          path: output/photo-probe.json
+          if-no-files-found: warn
+          retention-days: 3
