@@ -94,7 +94,7 @@ class ClientTest(unittest.TestCase):
     def test_robots_longer_interval(self):
         # robots.txtの指定が長ければ10秒よりも優先する。
         client = Client(2)
-        client.session.get = Mock(return_value=Mock(status_code=200, text="User-agent: *\nCrawl-delay: 25\nDisallow:"))
+        client.session.get = Mock(return_value=Mock(status_code=200, text="User-agent: *\nCrawl-delay: 25\nDisallow:", headers={"Content-Type": "text/html"}, content=b"<html></html>"))
         with patch("housing.client.time.monotonic", return_value=100), patch("housing.client.time.sleep") as sleep:
             client.get("https://suumo.jp/chintai/")
         self.assertEqual(client.delay, 25)
