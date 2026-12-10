@@ -10,3 +10,6 @@ Actions の Housing search を手動実行できます。push ではテストと
 手動レビューは local/reviews.json に掲載URLをキーとして保存。浴室/食洗機/家具配置は bath-penalty, dishwasher-penalty, layout-penalty に0〜2、washlet/washer-pan/two-personはtrue/false、commute-minutesは実測値。未確認はnull。
 output/ に全件・星4以上のJSON/CSV/HTMLとreport.json。必須条件未確認は確認待ち。実際の通勤、駐車場空き、設備寸法は自動確定しません。
 既存38件のCSV取り込み・道路地図連携・別掲載IDの同一住戸同定・Actions間の自動再開は今後の対応です。現状はArtifactからcheckpointを取得してローカルで再開できます。
+
+## 通勤条件検索（開発中）
+確定条件は config/commute.json。現時点のCIは検索フォームの調査だけを行い、詳細ページを巡回しません。エアコンは指定しません。
