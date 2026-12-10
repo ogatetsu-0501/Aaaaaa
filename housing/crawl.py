@@ -42,6 +42,10 @@ def read_page(client, state):
     markup = client.get(url)
     result = inspect_result(markup, url)
     if result["status"] != "property-list":
+        # 返された公開フォームの診断だけを保存し、未確認ページを消費しない。
+        state["list-diagnostic"] = {"status": result["status"], "page": page,
+            "page-title": result.get("page-title"), "messages": result.get("messages", []),
+            "filters": filter_evidence(markup, state["target"])}
         raise StopSearch(result["status"])
     filters = filter_evidence(markup, state["target"])
     if filters["unverified-filters"]:
@@ -68,6 +72,7 @@ def read_page(client, state):
         state["pages"].append(next_page)
     state["list-links"] += result["detail-count"]
     state["next-kind"] = "detail"
+    state.pop("list-diagnostic", None)
 
 def read_detail(client, state, scoring):
     # 同じ掲載IDの一覧情報と詳細を比較する。採点は既存ロジックに委ねる。

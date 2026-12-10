@@ -72,6 +72,7 @@ def check_budget(client, deadline):
 def collect(client, state, patterns, checkpoint, deadline=None):
     status = "complete"
     initial = len(state["details"])
+    unresolved = []
     try:
         print(f"[開始] 共通キャッシュ詳細 {initial}件", flush=True)
         # 先に全都県の一覧を確定して、重複を除いた新規取得数を把握する。
@@ -81,16 +82,30 @@ def collect(client, state, patterns, checkpoint, deadline=None):
             print(f'[検索] {label} / 一覧取得済み {len(pattern["seen-pages"])}ページ', flush=True)
             while pattern["pages"]:
                 check_budget(client, deadline)
-                read_page(client, pattern)
+                try:
+                    read_page(client, pattern)
+                except StopSearch as error:
+                    # 検索フォームだけが返る地域は未確認のまま残す。
+                    # HTTP拒否・robots拒否・その他の異常は全体を停止する。
+                    if str(error) != "search-form-only":
+                        raise
+                    unresolved.append(label)
+                    write(checkpoint, state)
+                    print(f'[一覧確認待ち] {label} / {json.dumps(pattern.get("list-diagnostic", {}), ensure_ascii=False)}', flush=True)
+                    break
                 write(checkpoint, state)
                 print(f'[一覧] {label} / {len(pattern["seen-pages"])}ページ / {len(pattern["evidence"])}件', flush=True)
-            print(f'[一覧完了] {label} / {len(pattern["evidence"])}件', flush=True)
+            if not pattern["pages"]:
+                print(f'[一覧完了] {label} / {len(pattern["evidence"])}件', flush=True)
         index = listing_index(patterns)
         pending = [url for url in index if url not in state["details"]]
         reused = len(index) - len(pending)
         total = len(index)
         planned = len(pending)
-        print(f"[取得予定] 全{total}件 / 詳細再利用{reused}件 / 今回取得予定{planned}件", flush=True)
+        scope = "確認済み一覧" if unresolved else "全"
+        print(f"[取得予定] {scope}{total}件 / 詳細再利用{reused}件 / 今回取得予定{planned}件", flush=True)
+        if unresolved:
+            print(f"[未確定地域] {'、'.join(unresolved)}", flush=True)
         for count, url in enumerate(pending, 1):
             check_budget(client, deadline)
             if not valid_url(url) or not DETAIL.fullmatch(urlsplit(url).path):
@@ -100,6 +115,8 @@ def collect(client, state, patterns, checkpoint, deadline=None):
             write(checkpoint, state)
             if count % PROGRESS_INTERVAL == 0 or count == planned:
                 print(f"[詳細] 今回 {count}/{planned}件 / 累計 {reused + count}/{total}件 / 残り {planned - count}件", flush=True)
+        if unresolved:
+            status = "list-review-required"
     except StopSearch as error:
         status = str(error)
         print(f'[停止] {status} / 共通キャッシュ詳細 {len(state["details"])}件', flush=True)
@@ -150,6 +167,7 @@ def summarize(state, patterns, status, requests):
         areas.append({"area": pattern["target"]["area"], "destination": pattern["target"]["destination"],
             "pages-read": len(pattern["seen-pages"]), "listings": len(urls),
             "details-read": complete_details, "list-complete": not pattern["pages"],
+            "list-diagnostic": pattern.get("list-diagnostic"),
             "complete": not pattern["pages"] and complete_details == len(urls)})
     return {"status": status, "complete": status == "complete" and all(area["complete"] for area in areas),
             "requests": requests, "areas": areas, "unique-listings": len(index),

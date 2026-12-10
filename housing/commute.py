@@ -120,9 +120,18 @@ def inspect_result(markup, url):
                          "form": node.get("form"), "formaction": node.get("formaction"),
                          "href": node.get("href")})
     title = soup.select_one("title")
+    # 0件表示や検索条件の警告の候補を記録する。これだけで0件とは判定しない。
+    messages = []
+    for node in soup.find_all(["p", "li", "h1", "h2", "h3", "span", "div"]):
+        message = clean(node.get_text(" "))
+        is_relevant = re.search(r"(?<!\d)0件|該当.*(?:なし|ありません)|見つかりません|検索条件|対象エリア|指定できません", message)
+        if is_relevant and len(message) <= 180 and message not in messages:
+            messages.append(message)
+        if len(messages) >= 12:
+            break
     return {"status": "search-form-only" if controls else "search-response-unverified",
             "page-title": clean(title.get_text()) if title else "",
-            "search-controls": controls}
+            "search-controls": controls, "messages": messages}
 
 
 def sample_urls(links, count):

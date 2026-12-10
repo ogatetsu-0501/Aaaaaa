@@ -52,6 +52,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.ref_name }}
           INPUT_RUN: ${{ inputs.checkpoint-run-id }}
+          # 診断済みの今回の失敗runに限り、保存データを引き継ぐ。
+          REVIEWED_RUN: "48499625400"
         run: |
           set -euo pipefail
           run_id="$INPUT_RUN"
@@ -59,11 +61,12 @@ jobs:
             previous="$(gh api --method GET "repos/$GH_REPO/actions/workflows/search.yml/runs" -f branch="$BRANCH" -f status=completed -F per_page=1 --jq '.workflow_runs[0] // empty')"
             if [[ -n "$previous" ]]; then
               conclusion="$(jq -r '.conclusion' <<< "$previous")"
-              if [[ "$conclusion" != "success" ]]; then
+              previous_id="$(jq -r '.id' <<< "$previous")"
+              if [[ "$conclusion" != "success" && "$previous_id" != "$REVIEWED_RUN" ]]; then
                 echo "::error::Previous run was not successful; inspect it before resuming."
                 exit 1
               fi
-              run_id="$(jq -r '.id' <<< "$previous")"
+              run_id="$previous_id"
             fi
           fi
           if [[ -n "$run_id" && ! "$run_id" =~ ^[0-9]+$ ]]; then

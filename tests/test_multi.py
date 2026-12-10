@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 from housing.crawl import new_state
+from housing.client import StopSearch
 from housing.multi import initialize, prepare_patterns, collect, build_rows, summarize
 
 CONFIG = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
@@ -53,3 +54,28 @@ class MultiTest(unittest.TestCase):
         changed = dict(CONFIG, **{"walk-max-minutes": 15})
         with self.assertRaises(ValueError):
             initialize(old, changed)
+
+    def test_form_only_does_not_discard_other_areas(self):
+        # 一地域のフォーム応答を0件扱いせず、別地域の既知物件を取得する。
+        state = initialize(None, CONFIG)
+        first, second = prepare_patterns(state, CONFIG, "岩本町")[:2]
+        second["pages"] = []
+        second["evidence"] = {OTHER: {"commute-minutes": 50}}
+        client = Mock(limit=None, count=0)
+        with tempfile.TemporaryDirectory() as folder, patch("housing.multi.read_page", side_effect=StopSearch("search-form-only")), patch("housing.multi.parse_detail", return_value={"rent-yen": 85000}):
+            status = collect(client, state, [first, second], Path(folder) / "checkpoint.json")
+        self.assertEqual(status, "list-review-required")
+        self.assertTrue(first["pages"])
+        self.assertIn(OTHER, state["details"])
+        self.assertFalse(summarize(state, [first, second], status, 1)["complete"])
+
+    def test_denial_stops_all_collection(self):
+        state = initialize(None, CONFIG)
+        first, second = prepare_patterns(state, CONFIG, "岩本町")[:2]
+        second["pages"] = []
+        second["evidence"] = {OTHER: {}}
+        client = Mock(limit=None, count=0)
+        with tempfile.TemporaryDirectory() as folder, patch("housing.multi.read_page", side_effect=StopSearch("http-403")):
+            status = collect(client, state, [first, second], Path(folder) / "checkpoint.json")
+        self.assertEqual(status, "http-403")
+        client.get.assert_not_called()
