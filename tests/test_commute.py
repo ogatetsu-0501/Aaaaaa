@@ -25,7 +25,8 @@ class CommuteTest(unittest.TestCase):
         self.assertEqual(params["shkr1"], ["03"])
         self.assertEqual(params["kz"], ["1"])
         self.assertEqual(params["ta"], ["13"])
-        self.assertEqual(params["ekInput"], ["00480"])
+        self.assertEqual(params["ekInput"], ["03950"])
+        self.assertEqual(params["et"], ["20"])
         self.assertEqual(params["tj"], ["80"])
         self.assertEqual(params["ct"], ["12.0"])
         self.assertEqual(params["co"], ["1", "2"])
@@ -42,6 +43,8 @@ class CommuteTest(unittest.TestCase):
         self.assertEqual(patterns[0]["destination"], "秋葉原")
         self.assertEqual(patterns[1]["station-code"], "03950")
         self.assertEqual(patterns[0]["area"], "東京都")
+        self.assertTrue(all(parse_qs(urlsplit(search_url(p)).query)["et"] == ["20"] for p in patterns))
+        self.assertEqual(patterns[1], config)
 
     def test_filter_evidence_missing_is_not_verified(self):
         config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))

@@ -1,7 +1,7 @@
 {
   "area": "東京都",
-  "destination": "秋葉原",
-  "station-code": "00480",
+  "destination": "岩本町",
+  "station-code": "03950",
   "commute-minutes": 80,
   "max-rent-yen": 120000,
   "include-management": true,
@@ -49,5 +49,6 @@
     "0400302",
     "0400201",
     "0400901"
-  ]
+  ],
+  "walk-max-minutes": 20
 }

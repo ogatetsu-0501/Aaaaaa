@@ -5,7 +5,8 @@ from urllib.parse import urlencode, urlsplit, parse_qs
 import re
 from bs4 import BeautifulSoup
 from .client import Client, StopSearch
-from .parser import clean, parse_list
+from .parser import clean, parse_list, parse_detail
+from .evaluator import evaluate
 
 FORM_URL = "https://suumo.jp/jj/chintai/kensaku/FR301FB005/"
 LIST_URL = "https://suumo.jp/jj/chintai/ichiran/FR301FC001/"
@@ -64,7 +65,7 @@ def search_url(config):
               "ekInput": config["station-code"], "tj": config["commute-minutes"],
               "nk": "-1", "ct": f'{config["max-rent-yen"] / 10000:.1f}',
               "cb": "0.0", "co": costs, "md": config["layout-codes"], "ts": "1",
-              "et": "9999999", "mt": "9999999", "mb": config["min-area"],
+              "et": config["walk-max-minutes"], "mt": "9999999", "mb": config["min-area"],
               "cn": "9999999", "kz": "1", "tc": config["equipment-codes"],
               "shkr1": "03", "shkr2": "03", "shkr3": "03", "shkr4": "03",
               "fw2": "", "pc": "30"}
@@ -124,11 +125,13 @@ def inspect_result(markup, url):
 def main():
     output = Path("output")
     output.mkdir(exist_ok=True)
-    client = Client(2)
+    # 初回は一覧1ページと詳細1件まで取得する。アクセス間隔・拒否時停止は維持する。
+    client = Client(3)
     config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
     patterns = search_patterns(config)
-    # 最初の東京都×秋葉原だけ実行し、確認が取れるまで全14件には拡大しない。
-    config = patterns[0]
+    # 設定ファイルで指定された1パターンだけ実行する。
+    if not any(p == config for p in patterns):
+        raise ValueError("invalid configured search target")
     url = search_url(config)
     report = {"target": config, "url": url, "method": "GET", "status": "not-started",
               "pattern-count": len(patterns)}
@@ -142,6 +145,17 @@ def main():
             report.update(filter_evidence(markup, config))
             if report["unverified-filters"]:
                 report["status"] = "property-list-filters-unverified"
+            elif report["detail-links"]:
+                # 検索一覧を確認できた場合だけ、先頭の掲載IDの詳細を試す。
+                sample_url = report["detail-links"][0]
+                try:
+                    row = parse_detail(client.get(sample_url), sample_url)
+                    scoring = json.loads(Path("config/scoring.json").read_text(encoding="utf-8"))
+                    report["sample-detail"] = evaluate(row, scoring)
+                    report["sample-detail-status"] = "evaluated"
+                except StopSearch as error:
+                    report["sample-detail-status"] = str(error)
+                    report["status"] = "sample-detail-failed"
     except StopSearch as error:
         report["status"] = str(error)
     report["requests"] = client.count
