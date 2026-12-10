@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       max-requests:
-        description: 'Maximum requests (2-60, including robots.txt)'
-        default: '60'
-        required: true
+        description: 'Optional request limit (blank = all listings, includes robots.txt)'
+        default: ''
+        required: false
         type: string
       checkpoint-run-id:
         description: 'Previous run ID to resume (optional)'
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   search:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -77,9 +77,9 @@ jobs:
         run: |
           mkdir -p local
           cp restored/local/commute-checkpoint.json local/commute-checkpoint.json
-      - name: Search (bounded)
+      - name: Search all remaining listings
         env:
-          REQUEST_LIMIT: ${{ inputs.max-requests || (steps.checkpoint.outputs.run-id != '' && '60' || '5') }}
+          REQUEST_LIMIT: ${{ inputs.max-requests }}
         run: python -m housing.crawl
       - name: Save results and checkpoint
         if: always()

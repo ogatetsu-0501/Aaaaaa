@@ -11,6 +11,7 @@ from .parser import listing_evidence, parse_detail, DETAIL
 
 CHECKPOINT = Path("local/commute-checkpoint.json")
 SCHEMA_VERSION = 1
+PROGRESS_INTERVAL = 5
 
 def page_key(url, seed):
     # ページ番号以外の検索条件が変わったURLは巡回しない。
@@ -83,21 +84,36 @@ def read_detail(client, state, scoring):
     state["next-kind"] = "page"
 
 def run_batch(client, state, scoring, checkpoint):
-    # 一覧・詳細を交互に処理し、途中停止しても次の未処理項目から再開する。
+    # 一覧を先に確定させ、詳細の取得予定数を把握してから巡回する。
     status = "complete"
+    initial_details = len(state["seen-details"])
     try:
-        while state["pages"] or state["details"]:
-            if client.count >= client.limit:
+        print(f'[開始] 一覧取得済み: {len(state["seen-pages"])}ページ / 詳細取得済み: {initial_details}件', flush=True)
+        while state["pages"]:
+            if client.limit is not None and client.count >= client.limit:
                 raise StopSearch("request-limit")
-            has_pages = bool(state["pages"])
-            has_details = bool(state["details"])
-            if has_pages and (state["next-kind"] == "page" or not has_details):
-                read_page(client, state)
-            else:
-                read_detail(client, state, scoring)
+            read_page(client, state)
             write(checkpoint, state)
+            print(f'[一覧] {len(state["seen-pages"])}ページ取得済み / 発見済み: {len(state["evidence"])}件', flush=True)
+
+        # 再開時も、保存済み一覧から総件数と今回の予定数を表示する。
+        total = len(state["evidence"])
+        planned = len(state["details"])
+        print(f'[取得予定] 全{total}件 / 取得済み{initial_details}件 / 今回取得予定{planned}件', flush=True)
+
+        while state["details"]:
+            if client.limit is not None and client.count >= client.limit:
+                raise StopSearch("request-limit")
+            read_detail(client, state, scoring)
+            write(checkpoint, state)
+            completed = len(state["seen-details"])
+            processed = completed - initial_details
+            is_progress = processed % PROGRESS_INTERVAL == 0 or not state["details"]
+            if is_progress:
+                print(f'[詳細] 今回 {processed}/{planned}件 / 累計 {completed}/{total}件 / 残り {len(state["details"])}件', flush=True)
     except StopSearch as error:
         status = str(error)
+        print(f'[停止] {status} / 累計 {len(state["seen-details"])}件 / 残り {len(state["details"])}件', flush=True)
     write(checkpoint, state)
     return {"status": status, "complete": status == "complete", "requests": client.count,
             "target": state["target"], "pages-read": len(state["seen-pages"]),
@@ -108,10 +124,12 @@ def run_batch(client, state, scoring, checkpoint):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--limit", type=int, default=int(os.environ.get("REQUEST_LIMIT", "5")))
+    # 通常は件数上限なし。必要な場合に限り明示的に上限を設定できる。
+    raw_limit = os.environ.get("REQUEST_LIMIT", "").strip()
+    parser.add_argument("--limit", type=int, default=int(raw_limit) if raw_limit else None)
     args = parser.parse_args()
-    if not 2 <= args.limit <= 60:
-        parser.error("limit must be 2..60")
+    if args.limit is not None and args.limit < 2:
+        parser.error("limit must be at least 2")
     config = read(Path("config/commute.json"), {})
     if config not in search_patterns(config):
         parser.error("invalid configured search target")

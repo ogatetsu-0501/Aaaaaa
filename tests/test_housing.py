@@ -127,3 +127,11 @@ class ClientTest(unittest.TestCase):
             client.get("https://suumo.jp/chintai/")
         self.assertEqual(client.delay, 25)
         sleep.assert_called_once_with(25)
+
+    def test_unlimited_client(self):
+        # 明示的な上限なしでは60件を超えても件数を理由に停止しない。
+        client = Client()
+        client.count = 60
+        client.session.get = Mock(return_value=Mock(status_code=200))
+        client.request("https://suumo.jp/chintai/")
+        self.assertEqual(client.count, 61)

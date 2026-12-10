@@ -1,5 +1,7 @@
 """通勤巡回の途中保存・再開・条件維持をネット接続なしで確認する。"""
 import json
+import io
+from contextlib import redirect_stdout
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,7 +45,8 @@ class CrawlTest(unittest.TestCase):
             with patch("housing.crawl.inspect_result", side_effect=responses), patch("housing.crawl.filter_evidence", return_value={"unverified-filters": []}), patch("housing.crawl.listing_evidence", return_value={"commute-minutes": 40}), patch("housing.crawl.parse_detail", return_value={}), patch("housing.crawl.evaluate_evidence", side_effect=lambda *args: dict(quality, detail=dict(quality["detail"]))):
                 first = run_batch(client, state, {}, path)
                 self.assertEqual(first["status"], "request-limit")
-                self.assertEqual(first["pages-read"], 1)
+                self.assertEqual(first["pages-read"], 2)
+                self.assertEqual(first["details-read"], 0)
                 restored = json.loads(path.read_text(encoding="utf-8"))
                 client.count = 0
                 second = run_batch(client, restored, {}, path)
@@ -53,3 +56,24 @@ class CrawlTest(unittest.TestCase):
                 self.assertEqual(second["details-read"], 2)
                 self.assertEqual(restored["seen-details"], [FIRST, SECOND])
                 self.assertEqual(restored["evidence"][FIRST]["commute-minutes"], 40)
+
+    def test_progress_every_five_and_final(self):
+        # 一覧確定済み・58件取得済みからの再開を想定する。
+        state = new_state(CONFIG)
+        state["pages"] = []
+        state["seen-details"] = [f"https://suumo.jp/chintai/bc_{i}/" for i in range(58)]
+        state["details"] = [f"https://suumo.jp/chintai/bc_{i}/" for i in range(58, 69)]
+        state["evidence"] = {url: {} for url in state["seen-details"] + state["details"]}
+        client = Mock(limit=None, count=0)
+        quality = {"detail": {"rent-yen": 80000}, "missing-fields": [], "price-conflicts": {}}
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as logs:
+            path = Path(folder) / "checkpoint.json"
+            with patch("housing.crawl.parse_detail", return_value={}), patch("housing.crawl.evaluate_evidence", side_effect=lambda *args: dict(quality, detail=dict(quality["detail"]))):
+                result = run_batch(client, state, {}, path)
+            output = logs.getvalue()
+        self.assertTrue(result["complete"])
+        self.assertIn("[取得予定] 全69件 / 取得済み58件 / 今回取得予定11件", output)
+        self.assertIn("[詳細] 今回 5/11件 / 累計 63/69件", output)
+        self.assertIn("[詳細] 今回 10/11件 / 累計 68/69件", output)
+        self.assertIn("[詳細] 今回 11/11件 / 累計 69/69件", output)
+        self.assertEqual(output.count("[詳細]"), 3)

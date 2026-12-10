@@ -16,7 +16,7 @@ def valid_url(url):
     return p.scheme == "https" and p.netloc == "suumo.jp" and (p.path.startswith("/chintai/") or p.path in ("/jj/chintai/kensaku/FR301FB005/", "/jj/chintai/ichiran/FR301FC001/"))
 
 class Client:
-    def __init__(self, limit):
+    def __init__(self, limit=None):
         self.limit = limit
         self.count = 0
         self.last = None
@@ -27,7 +27,7 @@ class Client:
 
     def request(self, url, data=None):
         # 最低10秒間隔で直列取得し、拒否やリダイレクトを回避しない。
-        if self.count >= self.limit:
+        if self.limit is not None and self.count >= self.limit:
             raise StopSearch("request-limit")
         if self.last is not None:
             time.sleep(max(0, self.delay - (time.monotonic() - self.last)))

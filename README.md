@@ -2,8 +2,8 @@
 Python + GitHub Actions。参考: https://zenn.dev/yamato_snow/articles/00e11d435247b3
 
 ## 実行
-Actions の Housing search を手動実行できます。push ではテスト後、直前の正常終了runから途中保存を復元し、最大60リクエストで再開します。初回は最大5リクエストです。前回runが失敗している場合は自動再試行せず停止します。
-手動実行は初期値60リクエスト、最大60。checkpoint-run-id を空にすると新規開始します。結果・途中状態は housing-results Artifact に保存します。公開リポジトリでは成果物も第三者に見られ得るため写真・ログイン情報を含めません。
+Actions の Housing search を手動実行できます。push ではテスト後、直前の正常終了runから途中保存を復元し、未取得の全物件を取得します。初回は全一覧ページを確認してから詳細取得を開始します。前回runが失敗している場合は自動再試行せず停止します。
+手動実行も通常は件数上限なしです。必要に応じて max-requests に2以上を指定できます。checkpoint-run-id を空にすると新規開始します。結果・途中状態は housing-results Artifact に保存します。公開リポジトリでは成果物も第三者に見られ得るため写真・ログイン情報を含めません。
 実行前に利用規約・許可範囲を確認してください。robots.txtを毎回確認し、最低10秒間隔（robots.txtでより長い間隔が指定される場合はその指定を優先）・単一接続・拒否/解析異常時停止。全件取得を保証しません。
 ローカル: pip install -r requirements.txt; python -m unittest discover -s tests -v; python -m housing --limit 10
 検索URLは config/urls.json、採点は config/scoring.json。local/checkpoint.json を保持して再実行すれば続きから。検索範囲変更時は退避してください。
@@ -12,4 +12,4 @@ output/ に全件・星4以上のJSON/CSV/HTMLとreport.json。必須条件未�
 既存38件のCSV取り込み・道路地図連携・別掲載IDの同一住戸同定は今後の対応です。通勤検索は過去のrun IDを指定して手動再開できます。
 
 ## 通勤条件検索（開発中）
-確定条件は config/commute.json。7都県×2駅の14通りの検索URLを生成し、CIでは設定された東京都×岩本町の一覧・詳細を交互に巡回し、リクエスト上限まで取得します。主要項目の欠落・賃料や管理費の不一致は品質確認待ちとして記録します。駅徒歩は20分以内です。robots.txtに従い、取得不可・条件未確認の場合は停止します。ローカルでは python -m housing.crawl --limit 60 で開始・再開できます。Actionsの手動実行では checkpoint-run-id に直前の実行IDを指定すると housing-results から local/commute-checkpoint.json を復元します。条件変更時はチェックポイントを退避してください。エアコンは指定しません。
+確定条件は config/commute.json。7都県×2駅の14通りの検索URLを生成し、CIでは設定された東京都×岩本町の全一覧を先に巡回し、重複排除後の総件数・取得済み件数・今回取得予定件数をログに表示します。詳細取得は5件ごとと最後に進捗を表示し、各物件の処理後に保存します。主要項目の欠落・賃料や管理費の不一致は品質確認待ちとして記録します。駅徒歩は20分以内です。robots.txtに従い、取得不可・条件未確認の場合は停止します。ローカルでは python -m housing.crawl で開始・再開できます。Actionsの手動実行では checkpoint-run-id に直前の実行IDを指定すると housing-results から local/commute-checkpoint.json を復元します。条件変更時はチェックポイントを退避してください。エアコンは指定しません。Actionsの実行時間上限は360分です。アクセス拒否・解析異常時は従来通り停止します。
