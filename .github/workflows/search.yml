@@ -16,7 +16,7 @@ on:
         type: string
       destination:
         description: 'Commute destination for configured prefectures'
-        default: '岩本町'
+        default: '秋葉原'
         required: true
         type: choice
         options:
@@ -100,7 +100,7 @@ jobs:
         env:
           REQUEST_LIMIT: ${{ inputs.max-requests }}
           SEARCH_TIME_BUDGET_SECONDS: '19800'
-          DESTINATION: ${{ inputs.destination || '岩本町' }}
+          DESTINATION: ${{ inputs.destination || '秋葉原' }}
         run: python -m housing.multi --destination "$DESTINATION"
       - name: Save results and checkpoint
         if: always()

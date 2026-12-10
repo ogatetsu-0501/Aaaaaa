@@ -91,7 +91,7 @@ class MultiTest(unittest.TestCase):
         self.assertIn("栃木県", {p["target"]["area"] for p in second})
         self.assertIn("群馬県", {p["target"]["area"] for p in second})
 
-    def test_reviewed_redirect_is_deferred_and_reported(self):
+    def test_reviewed_redirect_is_excluded_and_reported(self):
         state = initialize(None, CONFIG)
         pattern = prepare_patterns(state, CONFIG, "岩本町")[0]
         pattern["pages"] = []
@@ -99,12 +99,13 @@ class MultiTest(unittest.TestCase):
         client = Mock(limit=None, count=0)
         with tempfile.TemporaryDirectory() as folder, patch("housing.multi.parse_detail", return_value={"rent-yen": 85000}):
             status = collect(client, state, [pattern], Path(folder) / "checkpoint.json")
-        self.assertEqual(status, "detail-review-required")
+        self.assertEqual(status, "complete")
         client.get.assert_called_once_with(OTHER)
         report = summarize(state, [pattern], status, 1)
         self.assertEqual(report["details-read"], 1)
-        self.assertEqual(report["deferred-details"], 1)
-        self.assertFalse(report["complete"])
+        self.assertEqual(report["deferred-details"], 0)
+        self.assertEqual(report["excluded-details"], 1)
+        self.assertTrue(report["complete"])
         self.assertEqual(state["page-errors"]["detail:" + REVIEWED_REDIRECT]["reason"], "http-301")
 
     def test_unreviewed_detail_failure_records_url_and_stops(self):
@@ -238,3 +239,23 @@ class MultiTest(unittest.TestCase):
         self.assertEqual(entry["initial-reason"], "http-500")
         self.assertEqual(entry["reason"], "http-429")
         self.assertEqual(entry["status"], "stopped")
+
+    def test_confirmed_library_redirect_not_retried_in_akihabara(self):
+        # 岩本町で確認した対象外掲載が秋葉原にも出た場合、再取得しない。
+        state = initialize(None, CONFIG)
+        first = prepare_patterns(state, CONFIG, "岩本町")[0]
+        second = prepare_patterns(state, CONFIG, "秋葉原")[0]
+        for pattern in (first, second):
+            pattern["pages"] = []
+        first["evidence"] = {REVIEWED_REDIRECT: {}, URL: {}}
+        second["evidence"] = {REVIEWED_REDIRECT: {}, URL: {}, OTHER: {}}
+        state["details"][URL] = {"rent-yen": 80000}
+        client = Mock(limit=None, count=0)
+        with tempfile.TemporaryDirectory() as folder, patch("housing.multi.parse_detail", return_value={"rent-yen": 85000}):
+            status = collect(client, state, [second], Path(folder) / "checkpoint.json")
+        self.assertEqual(status, "complete")
+        client.get.assert_called_once_with(OTHER)
+        report = summarize(state, [second], status, 1)
+        self.assertEqual(report["excluded-details"], 1)
+        self.assertEqual(report["unprocessed-details"], 0)
+        self.assertEqual(state["page-errors"]["detail:" + REVIEWED_REDIRECT]["status"], "excluded")

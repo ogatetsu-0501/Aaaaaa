@@ -18,6 +18,16 @@ ROUTE_FIELDS = ("commute-minutes", "commute-transfers")
 EXCLUDED_AREAS = {"岩本町": {"栃木県", "群馬県"}}
 # 旧runのチェックポイントと取得順を照合した結果。掲載終了とは断定しない。
 REVIEWED_REDIRECT = "https://suumo.jp/chintai/bc_100506848322/"
+# 利用者が物件ライブラリーへの転送を確認した掲載ID。今回の検索から除外する。
+REVIEWED_EXCLUSIONS = frozenset({
+    "https://suumo.jp/chintai/bc_100506848322/",
+    "https://suumo.jp/chintai/bc_100540904466/",
+    "https://suumo.jp/chintai/bc_100532459679/",
+    "https://suumo.jp/chintai/bc_100513918429/",
+    "https://suumo.jp/chintai/bc_100539674260/",
+    "https://suumo.jp/chintai/bc_100535985721/",
+    "https://suumo.jp/chintai/bc_100533136081/",
+})
 DEFERRED_DETAIL_ERRORS = {"http-301", "http-302", "http-303", "http-307", "http-308", "http-404", "http-410"}
 SERVER_RETRY_SECONDS = 60
 MAX_CONSECUTIVE_SERVER_FAILURES = 2
@@ -114,6 +124,18 @@ def restore_reviewed_errors(state):
         record_error(state, "detail", REVIEWED_REDIRECT, [p for p, _ in matches],
                      StopSearch("http-301"), "deferred")
 
+def apply_reviewed_exclusions(state):
+    # 既存のエラー履歴だけを確認済み対象外に変更する。新しい保留には適用しない。
+    for entry in state.get("page-errors", {}).values():
+        is_reviewed = entry["stage"] == "detail" and entry["url"] in REVIEWED_EXCLUSIONS
+        if is_reviewed and entry["status"] == "deferred" and entry["reason"] == "http-301":
+            entry["status"] = "excluded"
+
+def excluded_urls(state):
+    return {entry["url"] for entry in state.get("page-errors", {}).values()
+            if entry["stage"] == "detail" and entry["status"] == "excluded"
+            and entry["url"] not in state["details"]}
+
 def deferred_urls(state):
     return {entry["url"] for entry in state.get("page-errors", {}).values()
             if entry["stage"] == "detail" and entry["status"] == "deferred"
@@ -169,6 +191,7 @@ def collect(client, state, patterns, checkpoint, deadline=None):
     initial = len(state["details"])
     unresolved = []
     restore_reviewed_errors(state)
+    apply_reviewed_exclusions(state)
     try:
         print(f"[開始] 共通キャッシュ詳細 {initial}件", flush=True)
         # 先に全都県の一覧を確定して、重複を除いた新規取得数を把握する。
@@ -200,13 +223,15 @@ def collect(client, state, patterns, checkpoint, deadline=None):
                 print(f'[一覧完了] {label} / {len(pattern["evidence"])}件', flush=True)
         index = listing_index(patterns)
         deferred = deferred_urls(state).intersection(index)
-        pending = [url for url in index if url not in state["details"] and url not in deferred]
+        excluded = excluded_urls(state).intersection(index)
+        skipped = deferred | excluded
+        pending = [url for url in index if url not in state["details"] and url not in skipped]
         reused = sum(url in state["details"] for url in index)
         total = len(index)
         planned = len(pending)
         scope = "確認済み一覧" if unresolved else "全"
         print(f"[取得予定] {scope}{total}件 / 詳細再利用{reused}件 / 今回取得予定{planned}件", flush=True)
-        print(f"[取得保留] {len(deferred)}件", flush=True)
+        print(f"[取得保留] {len(deferred)}件 / [確認済み対象外] {len(excluded)}件", flush=True)
         if unresolved:
             print(f"[未確定地域] {'、'.join(unresolved)}", flush=True)
         consecutive_server_failures = 0
@@ -248,7 +273,7 @@ def collect(client, state, patterns, checkpoint, deadline=None):
                 write(checkpoint, state)
             if count % PROGRESS_INTERVAL == 0 or count == planned:
                 completed = sum(url in state["details"] for url in index)
-                print(f"[詳細] 今回処理 {count}/{planned}件 / 累計取得 {completed}/{total}件 / 保留 {len(deferred)}件 / 未処理 {planned - count}件", flush=True)
+                print(f"[詳細] 今回処理 {count}/{planned}件 / 累計取得 {completed}/{total}件 / 保留 {len(deferred)}件 / 対象外 {len(excluded)}件 / 未処理 {planned - count}件", flush=True)
         if unresolved:
             status = "list-review-required"
         elif deferred:
@@ -299,23 +324,28 @@ def build_rows(state, scoring):
 
 def summarize(state, patterns, status, requests):
     index = listing_index(patterns)
+    deferred = deferred_urls(state).intersection(index)
+    excluded = excluded_urls(state).intersection(index)
     areas = []
     for pattern in patterns:
         urls = pattern["evidence"]
         complete_details = sum(url in state["details"] for url in urls)
+        excluded_count = sum(url in excluded for url in urls)
         areas.append({"area": pattern["target"]["area"], "destination": pattern["target"]["destination"],
             "pages-read": len(pattern["seen-pages"]), "listings": len(urls),
             "details-read": complete_details, "list-complete": not pattern["pages"],
-            "deferred-details": sum(url in deferred_urls(state) for url in urls),
+            "deferred-details": sum(url in deferred for url in urls),
+            "excluded-details": excluded_count,
             "list-diagnostic": pattern.get("list-diagnostic"),
-            "complete": not pattern["pages"] and complete_details == len(urls)})
+            "complete": not pattern["pages"] and complete_details + excluded_count == len(urls)})
     return {"status": status, "complete": status == "complete" and all(area["complete"] for area in areas),
             "requests": requests, "areas": areas, "unique-listings": len(index),
             "details-read": sum(url in state["details"] for url in index),
             "remaining-details": sum(url not in state["details"] for url in index),
-            "unprocessed-details": sum(url not in state["details"] and url not in deferred_urls(state) for url in index),
+            "unprocessed-details": sum(url not in state["details"] and url not in deferred and url not in excluded for url in index),
             "cache-size": len(state["details"]),
-            "deferred-details": len(deferred_urls(state).intersection(index)),
+            "deferred-details": len(deferred),
+            "excluded-details": len(excluded),
             "page-error-count": len(state.get("page-errors", {}))}
 
 def main():
@@ -343,6 +373,13 @@ def main():
     status = collect(client, state, patterns, CHECKPOINT, deadline)
     report = summarize(state, patterns, status, client.count)
     report["excluded-areas"] = excluded
+    # 目的駅別の進捗とは別に、両駅の統合件数を報告する。
+    active = [pattern for pattern in state["patterns"].values()
+              if pattern["target"]["area"] not in EXCLUDED_AREAS.get(pattern["target"]["destination"], set())]
+    combined = listing_index(active)
+    report["combined-unique-listings"] = len(combined)
+    report["combined-excluded-details"] = len(excluded_urls(state).intersection(combined))
+    report["combined-deferred-details"] = len(deferred_urls(state).intersection(combined))
     rows, quality = build_rows(state, scoring)
     report["quality-pending"] = sum(row["data-quality-pending"] for row in rows.values())
     Path("output").mkdir(exist_ok=True)
