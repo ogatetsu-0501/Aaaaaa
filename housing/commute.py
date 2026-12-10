@@ -1,11 +1,13 @@
 """通勤検索フォームの公開項目を調査し、条件の誤指定を防ぐ。"""
 import json
 from pathlib import Path
+from urllib.parse import urlencode, urljoin, urlsplit
+import re
 from bs4 import BeautifulSoup
-from .client import Client, StopSearch
+from .client import Client, StopSearch, valid_url
 from .parser import clean
 
-FORM_URL = "https://suumo.jp/jj/chintai/kensaku/FR301FB005/?ar=030&bs=040&ta=12"
+FORM_URL = "https://suumo.jp/jj/chintai/kensaku/FR301FB005/"
 
 def describe_form(markup):
     soup = BeautifulSoup(markup, "html.parser")
@@ -21,9 +23,10 @@ def describe_form(markup):
                 label = soup.find("label", attrs={"for": node["id"]})
             item = {"name": node["name"], "type": kind, "id": node.get("id"), "label": clean(label.get_text(" ")) if label else ""}
             if kind == "select":
-                item["options"] = [{"text": clean(o.get_text(" ")), "value": o.get("value", "")} for o in node.select("option")]
+                item["options"] = [{"text": clean(o.get_text(" ")), "value": o.get("value", ""), "selected": o.has_attr("selected")} for o in node.select("option")]
             elif kind in ("checkbox", "radio"):
                 item["value"] = node.get("value", "")
+                item["checked"] = node.has_attr("checked")
                 if not item["label"] and node.parent:
                     item["label"] = clean(node.parent.get_text(" "))[:150]
             elif kind == "hidden":
@@ -37,21 +40,78 @@ def describe_form(markup):
         raise StopSearch("commute-form-parse-failed")
     return forms
 
+def search_url(config):
+    # 実フォームから確認済みの値を使う。複数選択は同じキーで送信する。
+    params = {"ar": "030", "bs": "040", "ta": config["area-code"],
+              "ekInput": config["station-code"], "toEki": config["destination"],
+              "tj": config["commute-minutes"], "nk": "-1", "cb": "0.0",
+              "ct": f'{config["max-rent-yen"] / 10000:.1f}',
+              "co": ["1", "2"], "et": "9999999", "md": config["layout-codes"],
+              "ts": "1", "cn": "9999999", "mb": config["min-area"], "mt": "9999999",
+              "kz": "1", "tc": config["equipment-codes"], "pc": "30", "page": "1"}
+    return FORM_URL + "?" + urlencode(params, doseq=True)
+
+def summarize_response(markup, url, config):
+    soup = BeautifulSoup(markup, "html.parser")
+    forms = describe_form(markup)
+    form = next((f for f in forms if f["id"] == "js-areaSelectForm"), None)
+    if not form:
+        raise StopSearch("unexpected-search-response")
+    # サーバーが選択を保持したか確認する。条件が失われた結果は採用しない。
+    required = {"ta": [config["area-code"]], "co": ["1", "2"],
+                "md": config["layout-codes"], "ts": ["1"], "kz": ["1"],
+                "tc": config["equipment-codes"], "et": ["9999999"], "cn": ["9999999"]}
+    selected = {}
+    for control in form["controls"]:
+        if control.get("checked"):
+            selected.setdefault(control["name"], []).append(control["value"])
+        for option in control.get("options", []):
+            if option["selected"]:
+                selected.setdefault(control["name"], []).append(option["value"])
+    mismatch = {name: {"expected": values, "actual": selected.get(name, [])}
+                for name, values in required.items() if set(values) != set(selected.get(name, []))}
+    for name, expected in (("ct", f'{config["max-rent-yen"] / 10000:.1f}'), ("mb", str(config["min-area"])), ("tj", str(config["commute-minutes"]))):
+        if expected not in selected.get(name, []):
+            mismatch[name] = {"expected": [expected], "actual": selected.get(name, [])}
+    station = soup.select_one("#js-timePanel-ekiCdText_1")
+    station_name = soup.select_one("#js-timePanel-ekiText_1")
+    if not station or station.get("value") != config["station-code"]:
+        mismatch["station-code"] = {"expected": config["station-code"], "actual": station.get("value") if station else None}
+    # 公開の沿線リンクと表示件数を記録する。検索結果と物件詳細は区別する。
+    routes = []
+    for anchor in soup.select("a[href]"):
+        target = urljoin(url, anchor["href"])
+        text = clean(anchor.get_text(" "))
+        if not valid_url(target) or not re.search(r"(?:[?&])rn=", target):
+            continue
+        if urlsplit(target).path != urlsplit(FORM_URL).path:
+            continue
+        parent_text = clean(anchor.parent.get_text(" ")) if anchor.parent else text
+        count = re.search(r"\(([\d,]+)\)", parent_text)
+        routes.append({"label": text, "count": int(count[1].replace(",", "")) if count else None, "url": target})
+    # 沿線が未選択の画面に物件が存在するかどうかは断定しない。
+    text = clean(soup.get_text(" "))
+    return {"status": "filter-mismatch" if mismatch else "route-selection" if routes else "search-response-unverified",
+            "selected": selected, "station-name": station_name.get("value") if station_name else None,
+            "mismatch": mismatch, "route-count": len(routes), "routes": routes,
+            "route-heading-present": "沿線を選択" in text,
+            "no-results-message": bool(re.search(r"該当する(?:物件|沿線)(?:が)?(?:ありません|ございません)", text))}
+
 def main():
     output = Path("output")
     output.mkdir(exist_ok=True)
     client = Client(2)
     config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
-    report = {"target": config, "url": FORM_URL, "status": "form-inspection-only"}
+    url = search_url(config)
+    report = {"target": config, "url": url, "status": "not-started"}
     try:
-        forms = describe_form(client.get(FORM_URL))
-        report["forms"] = forms
+        report.update(summarize_response(client.get(url), url, config))
     except StopSearch as error:
         report["status"] = str(error)
     report["requests"] = client.count
-    (output / "commute-form.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    (output / "commute-search.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False), flush=True)
-    return 0 if report["status"] == "form-inspection-only" else 1
+    return 0 if report["status"] == "route-selection" else 1
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -1,5 +1,8 @@
 import unittest
-from housing.commute import describe_form, FORM_URL
+from housing.commute import describe_form, search_url, FORM_URL
+import json
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
 from housing.client import valid_url, StopSearch
 
 class CommuteTest(unittest.TestCase):
@@ -12,3 +15,16 @@ class CommuteTest(unittest.TestCase):
     def test_unexpected_form(self):
         with self.assertRaises(StopSearch):
             describe_form("<h1>unexpected</h1>")
+
+    def test_search_query(self):
+        config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
+        params = parse_qs(urlsplit(search_url(config)).query)
+        self.assertEqual(params["ta"], ["13"])
+        self.assertEqual(params["ekInput"], ["00480"])
+        self.assertEqual(params["tj"], ["80"])
+        self.assertEqual(params["ct"], ["12.0"])
+        self.assertEqual(params["co"], ["1", "2"])
+        self.assertEqual(params["mb"], ["40"])
+        self.assertEqual(len(params["md"]), 9)
+        self.assertEqual(len(params["tc"]), 7)
+        self.assertNotIn("0400601", params["tc"])
