@@ -5,7 +5,7 @@ from urllib.parse import urlencode, urlsplit, parse_qs
 import re
 from bs4 import BeautifulSoup
 from .client import Client, StopSearch
-from .parser import clean, parse_list, parse_detail
+from .parser import clean, parse_list, parse_detail, listing_evidence, merge_listing_evidence
 from .evaluator import evaluate
 
 FORM_URL = "https://suumo.jp/jj/chintai/kensaku/FR301FB005/"
@@ -149,7 +149,14 @@ def main():
                 # 検索一覧を確認できた場合だけ、先頭の掲載IDの詳細を試す。
                 sample_url = report["detail-links"][0]
                 try:
-                    row = parse_detail(client.get(sample_url), sample_url)
+                    detail_markup = client.get(sample_url)
+                    row = parse_detail(detail_markup, sample_url)
+                    evidence = listing_evidence(markup, sample_url, config["destination"])
+                    row = merge_listing_evidence(row, evidence)
+                    report["sample-list-evidence"] = evidence
+                    report["sample-missing-fields"] = [
+                        key for key in ("rent-yen", "address", "walk-minutes", "commute-minutes")
+                        if row.get(key) is None]
                     scoring = json.loads(Path("config/scoring.json").read_text(encoding="utf-8"))
                     report["sample-detail"] = evaluate(row, scoring)
                     report["sample-detail-status"] = "evaluated"

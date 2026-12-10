@@ -59,6 +59,72 @@ def parse_list(html, url):
         raise StopSearch("list-parse-failed")
     return sorted(links), next(iter(pages), None), count
 
+def label_value(soup, labels):
+    # 概要表以外の見出しと隣接する値も取得する。ラベルの完全一致を必須とする。
+    for node in soup.find_all(["dt", "th", "div", "span", "p", "li"]):
+        if clean(node.get_text(" ")) not in labels:
+            continue
+        value = node.find_next_sibling()
+        if value:
+            text = clean(value.get_text(" "))
+            if text and text not in labels:
+                return text
+    return None
+
+def walking_minutes(text):
+    # 複数の最寄駅がある場合は徒歩時間の最小値を使う。バス乗車時間は含めない。
+    matches = re.findall(r"(?:徒歩|歩)\s*(\d+)\s*分", clean(text))
+    return min(map(int, matches)) if matches else None
+
+def listing_evidence(markup, url, destination):
+    # 同じ掲載IDの行と、その行を含む建物カードだけから補完情報を取得する。
+    soup = BeautifulSoup(markup, "html.parser")
+    listing_id = urlsplit(url).path
+    for anchor in soup.select("a[href]"):
+        target = urlsplit(urljoin(url, anchor["href"]))
+        bc = parse_qs(target.query).get("bc", [""])[0]
+        path = "/chintai/bc_" + bc + "/" if bc.isdigit() else target.path
+        if path != listing_id or "詳細を見る" not in clean(anchor.get_text()):
+            continue
+        row = anchor.find_parent("tr")
+        card = anchor.find_parent(class_="cassetteitem")
+        evidence = {}
+        if row:
+            for key, selector in (("rent-yen", ".cassetteitem_price--rent"),
+                                  ("management-yen", ".cassetteitem_price--administration")):
+                node = row.select_one(selector)
+                if node:
+                    value = amount(node.get_text(" "))
+                    if value is not None:
+                        evidence[key] = value
+        if card:
+            address = card.select_one(".cassetteitem_detail-col1")
+            access = card.select_one(".cassetteitem_detail-col2")
+            if address:
+                evidence["address"] = clean(address.get_text(" "))
+            if access:
+                value = walking_minutes(access.get_text(" "))
+                if value is not None:
+                    evidence["walk-minutes"] = value
+            # 目的駅名を限定し、別駅や別物件の通勤時間を誤採用しない。
+            text = clean(card.get_text(" "))
+            pattern = re.escape(destination) + r"駅?\s*[（(]\s*(\d+)\s*分\s*[・,、]\s*(\d+)\s*回\s*[）)]"
+            matches = {(int(m[0]), int(m[1])) for m in re.findall(pattern, text)}
+            if len(matches) == 1:
+                minutes, transfers = next(iter(matches))
+                evidence["commute-minutes"] = minutes
+                evidence["commute-transfers"] = transfers
+        return evidence
+    return {}
+
+def merge_listing_evidence(row, evidence):
+    # 詳細情報を優先し、不明な値だけ一覧の同一掲載IDから補完する。
+    merged = dict(row)
+    for key, value in evidence.items():
+        if merged.get(key) is None and value is not None:
+            merged[key] = value
+    return merged
+
 def parse_detail(html, url):
     soup = BeautifulSoup(html, "html.parser")
     fields = {}
@@ -72,8 +138,15 @@ def parse_detail(html, url):
         value = label.find_next_sibling(class_="property_data-body")
         if value:
             fields.setdefault(clean(label.get_text()), clean(value.get_text(" ")))
+    # 上部の詳細欄は概要表と異なるDOM構造を持つ場合がある。
+    for key, labels in (("所在地", ("所在地",)), ("アクセス", ("アクセス",)),
+                        ("賃料", ("賃料",)), ("管理費・共益費", ("管理費・共益費",))):
+        if not fields.get(key):
+            value = label_value(soup, labels)
+            if value:
+                fields[key] = value
     name = soup.select_one("h1.section_h1-header-title, h1")
-    rent = soup.select_one(".property_view_note-emphasis")
+    rent = soup.select_one(".property_view_note-emphasis, .property_view_main-emphasis, .property_view_main-rent")
     # SUUMOでは概要表の構造欄が「構造」と表示される場合がある。
     structure = fields.get("構造") or fields.get("建物構造")
     if not name or not structure:
@@ -86,6 +159,17 @@ def parse_detail(html, url):
         cost = amount(match[0]) if match else None
     if cost is None:
         cost = amount(fields.get("賃料"))
+    if cost is None:
+        # 賃料・初期費用セクションの先頭金額に限定する。管理費・敷金を賃料にしない。
+        for heading in soup.find_all(["h2", "h3", "dt", "div", "span", "p"]):
+            if clean(heading.get_text(" ")) != "賃料・初期費用":
+                continue
+            value = heading.find_next_sibling()
+            if value:
+                match = re.match(r"(\d+(?:\.\d+)?)\s*万円(?:\s|$)", clean(value.get_text(" ")))
+                if match:
+                    cost = amount(match[0])
+                    break
     fee = amount(fields.get("管理費・共益費") or fields.get("管理費"))
     if fee is None:
         node = soup.select_one(".property_view_note-list, .property_view_note")
@@ -104,9 +188,9 @@ def parse_detail(html, url):
     japanese = sorted([float(x) for x in re.findall(r"和(?:室)?\s*(\d+(?:\.\d+)?)", rooms)], reverse=True)
     shared = number(rooms, r"(?:LDK|DK|K)\s*(\d+(?:\.\d+)?)")
     allocated = western + japanese
-    access = fields.get("駅徒歩") or fields.get("交通", "")
+    access = fields.get("駅徒歩") or fields.get("交通") or fields.get("アクセス")
     transport = soup.select_one(".property_view_detail")
-    walk = number(access or (transport.get_text(" ") if transport else ""), r"歩\s*(\d+)分")
+    walk = walking_minutes(access or (transport.get_text(" ") if transport else ""))
     return {"url": url, "name": clean(name.get_text()), "address": fields.get("所在地"),
         "structure": structure, "layout": layout, "area": number(fields.get("専有面積"), r"(\d+(?:\.\d+)?)"),
         "rent-yen": cost, "management-yen": fee, "parking-yen": parking_yen,

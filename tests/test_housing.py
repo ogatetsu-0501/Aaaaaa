@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 from housing.evaluator import evaluate
-from housing.parser import amount, parse_list, parse_detail
+from housing.parser import amount, parse_list, parse_detail, listing_evidence, merge_listing_evidence, walking_minutes
 from housing.client import Client, StopSearch, valid_url
 
 CONFIG = json.loads(Path("config/scoring.json").read_text())
@@ -62,6 +62,34 @@ class ParserTest(unittest.TestCase):
         self.assertTrue(row["washlet"])
         result = evaluate(dict(BASE, structure=row["structure"]), CONFIG)
         self.assertEqual(result["stars"], 5)
+    def test_detail_summary_fields(self):
+        # 概要表にない上部の家賃・住所・アクセスを補完する。
+        markup = '<h1>Test</h1><div>賃料・初期費用</div><div>8.9万円</div><dl><dt>管理費・共益費</dt><dd>7000円</dd><dt>所在地</dt><dd>東京都板橋区成増5</dd><dt>アクセス</dt><dd>地下鉄成増駅 歩15分 成増駅 歩13分</dd></dl><table><tr><th>構造</th><td>鉄筋コン</td></tr></table>'
+        row = parse_detail(markup, "https://suumo.jp/chintai/bc_123/")
+        self.assertEqual(row["rent-yen"], 89000)
+        self.assertEqual(row["management-yen"], 7000)
+        self.assertEqual(row["address"], "東京都板橋区成増5")
+        self.assertEqual(row["walk-minutes"], 13)
+
+    def test_listing_evidence_matches_listing_and_destination(self):
+        markup = '<div class="cassetteitem"><div class="cassetteitem_detail-col1">東京都板橋区</div><div class="cassetteitem_detail-col2">成増駅 歩13分</div><div>岩本町駅（52分・1回） 秋葉原駅（60分・2回）</div><table><tr><td class="cassetteitem_price--rent">8.9万円</td><td class="cassetteitem_price--administration">7000円</td><td><a href="/chintai/bc_123/">詳細を見る</a></td></tr><tr><td class="cassetteitem_price--rent">9.9万円</td><td><a href="/chintai/bc_456/">詳細を見る</a></td></tr></table></div>'
+        evidence = listing_evidence(markup, "https://suumo.jp/chintai/bc_123/", "岩本町")
+        self.assertEqual(evidence["rent-yen"], 89000)
+        self.assertEqual(evidence["commute-minutes"], 52)
+        self.assertEqual(evidence["commute-transfers"], 1)
+        self.assertEqual(evidence["walk-minutes"], 13)
+        self.assertEqual(listing_evidence(markup, "https://suumo.jp/chintai/bc_999/", "岩本町"), {})
+        other = listing_evidence(markup, "https://suumo.jp/chintai/bc_456/", "秋葉原")
+        self.assertEqual(other["rent-yen"], 99000)
+        self.assertEqual(other["commute-minutes"], 60)
+
+    def test_merge_preserves_known_detail(self):
+        row = {"rent-yen": 89000, "management-yen": 0, "address": None}
+        merged = merge_listing_evidence(row, {"rent-yen": 90000, "management-yen": 7000, "address": "東京都"})
+        self.assertEqual(merged, {"rent-yen": 89000, "management-yen": 0, "address": "東京都"})
+        self.assertIsNone(walking_minutes("バス15分"))
+        self.assertEqual(walking_minutes("歩15分 歩13分"), 13)
+
     def test_invalid_list(self):
         with self.assertRaises(StopSearch):
             parse_list("<h1>blocked</h1>", "https://suumo.jp/chintai/")
