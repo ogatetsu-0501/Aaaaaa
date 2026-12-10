@@ -1,0 +1,61 @@
+name: Facility photo private archive
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/facility-archive.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: housing-search
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Verify collection helpers
+        run: python -m unittest tools.test_photo_probe tools.test_download_facility_photos -v
+      - name: Restore verified photo URLs
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-photo-review
+          run-id: 48553709043
+          github-token: ${{ github.token }}
+          path: restored
+      - name: Download floor plans and kitchen photos
+        run: python -m tools.download_facility_photos restored/photo-probe.csv
+      # 公開成果物には暗号化済みZIPと件数レポートだけを保存する。
+      - name: Encrypt archives
+        if: ${{ always() && hashFiles('local/facility-archive-report.json') != '' }}
+        id: encrypt
+        run: |
+          set -euo pipefail
+          mkdir -p encrypted
+          for category in floor-plan kitchen; do
+            archive="local/${category}-photos.zip"
+            python -m zipfile -t "$archive"
+            openssl cms -encrypt -binary -aes-256-gcm \
+              -in "$archive" -outform DER \
+              -out "encrypted/${category}-photos.zip.cms" \
+              tools/facility-archive-recipient.pem
+          done
+          cp local/facility-archive-report.json encrypted/
+      - name: Upload encrypted archives only
+        if: ${{ always() && steps.encrypt.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: facility-photos-private
+          path: encrypted/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove temporary plaintext photos
+        if: always()
+        run: rm -rf local/floor-plan-photos local/kitchen-photos local/floor-plan-photos.zip local/kitchen-photos.zip
