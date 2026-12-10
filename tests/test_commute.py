@@ -1,5 +1,5 @@
 import unittest
-from housing.commute import describe_form, search_url, search_form_data, FORM_URL
+from housing.commute import describe_form, search_url, search_form_data, inspect_result, FORM_URL
 import json
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -40,3 +40,19 @@ class CommuteTest(unittest.TestCase):
         from housing.client import Client
         with self.assertRaises(StopSearch):
             Client(2).submit_commute("https://suumo.jp/chintai/", [])
+
+    def test_search_form_is_not_empty_property_list(self):
+        markup = '<title>通勤検索</title><a id="search" class="js-search">この条件で検索する</a>'
+        result = inspect_result(markup, FORM_URL)
+        self.assertEqual(result["status"], "search-form-only")
+        self.assertEqual(result["search-controls"][0]["id"], "search")
+        self.assertNotIn("detail-count", result)
+
+    def test_direct_property_list(self):
+        markup = '<a href="/chintai/bc_123/">詳細を見る</a>'
+        result = inspect_result(markup, FORM_URL)
+        self.assertEqual(result["status"], "property-list")
+        self.assertEqual(result["detail-links"], ["https://suumo.jp/chintai/bc_123/"])
+
+    def test_unknown_page_is_not_zero_results(self):
+        self.assertEqual(inspect_result("<h1>検索</h1>", FORM_URL)["status"], "search-response-unverified")
