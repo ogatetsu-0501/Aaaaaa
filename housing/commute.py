@@ -1,5 +1,6 @@
 """通勤検索フォームの公開項目を調査し、条件の誤指定を防ぐ。"""
 import json
+import os
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit, parse_qs
 import re
@@ -15,6 +16,8 @@ LIST_URL = "https://suumo.jp/jj/chintai/ichiran/FR301FC001/"
 AREAS = {"東京都": "13", "神奈川県": "14", "埼玉県": "11", "千葉県": "12",
          "茨城県": "08", "栃木県": "09", "群馬県": "10"}
 DESTINATIONS = {"秋葉原": "00480", "岩本町": "03950"}
+SAMPLE_COUNT = 3
+CORE_FIELDS = ("rent-yen", "management-yen", "address", "walk-minutes", "commute-minutes")
 
 def describe_form(markup):
     soup = BeautifulSoup(markup, "html.parser")
@@ -122,11 +125,37 @@ def inspect_result(markup, url):
             "search-controls": controls}
 
 
+def sample_urls(links, count):
+    # 一覧の先頭・中央・末尾から最大3件を選び、掲載IDの偏りを減らす。
+    if count <= 0:
+        return []
+    if len(links) <= count:
+        return links
+    if count == 1:
+        return links[:1]
+    return [links[i * (len(links) - 1) // (count - 1)] for i in range(count)]
+
+def evaluate_sample(client, markup, url, config, scoring):
+    # 詳細と同一掲載IDの一覧情報を比較し、未取得と金額の不一致を記録する。
+    detail = parse_detail(client.get(url), url)
+    evidence = listing_evidence(markup, url, config["destination"])
+    merged = merge_listing_evidence(detail, evidence)
+    missing = [key for key in CORE_FIELDS if merged.get(key) is None or merged.get(key) == ""]
+    conflicts = {key: {"detail": detail[key], "list": evidence[key]}
+                 for key in ("rent-yen", "management-yen")
+                 if detail.get(key) is not None and evidence.get(key) is not None
+                 and detail[key] != evidence[key]}
+    return {"detail": evaluate(merged, scoring), "list-evidence": evidence,
+            "missing-fields": missing, "price-conflicts": conflicts}
+
 def main():
     output = Path("output")
     output.mkdir(exist_ok=True)
-    # 初回は一覧1ページと詳細1件まで取得する。アクセス間隔・拒否時停止は維持する。
-    client = Client(3)
+    # リクエスト上限にはrobots.txtと一覧も含める。取得は従来どおり直列。
+    limit = int(os.environ.get("REQUEST_LIMIT", "5"))
+    if not 2 <= limit <= 60:
+        raise ValueError("request limit must be 2..60")
+    client = Client(limit)
     config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
     patterns = search_patterns(config)
     # 設定ファイルで指定された1パターンだけ実行する。
@@ -146,23 +175,29 @@ def main():
             if report["unverified-filters"]:
                 report["status"] = "property-list-filters-unverified"
             elif report["detail-links"]:
-                # 検索一覧を確認できた場合だけ、先頭の掲載IDの詳細を試す。
-                sample_url = report["detail-links"][0]
-                try:
-                    detail_markup = client.get(sample_url)
-                    row = parse_detail(detail_markup, sample_url)
-                    evidence = listing_evidence(markup, sample_url, config["destination"])
-                    row = merge_listing_evidence(row, evidence)
-                    report["sample-list-evidence"] = evidence
-                    report["sample-missing-fields"] = [
-                        key for key in ("rent-yen", "address", "walk-minutes", "commute-minutes")
-                        if row.get(key) is None]
-                    scoring = json.loads(Path("config/scoring.json").read_text(encoding="utf-8"))
-                    report["sample-detail"] = evaluate(row, scoring)
-                    report["sample-detail-status"] = "evaluated"
-                except StopSearch as error:
-                    report["sample-detail-status"] = str(error)
-                    report["status"] = "sample-detail-failed"
+                # 取得上限内で最大3件を検証し、拒否・解析失敗時は以降の取得を止める。
+                scoring = json.loads(Path("config/scoring.json").read_text(encoding="utf-8"))
+                urls = sample_urls(report["detail-links"], min(SAMPLE_COUNT, limit - client.count))
+                report["samples"] = []
+                report["sample-planned-count"] = len(urls)
+                for sample_url in urls:
+                    try:
+                        report["samples"].append(evaluate_sample(client, markup, sample_url, config, scoring))
+                    except StopSearch as error:
+                        report["sample-detail-status"] = str(error)
+                        report["status"] = "sample-detail-failed"
+                        break
+                samples = report["samples"]
+                report["sample-evaluated-count"] = len(samples)
+                report["sample-complete-core-count"] = sum(not sample["missing-fields"] and not sample["price-conflicts"] for sample in samples)
+                if report["status"] == "property-list":
+                    if not samples:
+                        report["sample-detail-status"] = "not-requested"
+                    elif report["sample-complete-core-count"] != len(samples):
+                        report["sample-detail-status"] = "quality-review-required"
+                        report["status"] = "sample-quality-review-required"
+                    else:
+                        report["sample-detail-status"] = "evaluated"
     except StopSearch as error:
         report["status"] = str(error)
     report["requests"] = client.count

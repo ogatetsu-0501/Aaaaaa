@@ -2,8 +2,8 @@
 Python + GitHub Actions。参考: https://zenn.dev/yamato_snow/articles/00e11d435247b3
 
 ## 実行
-Actions の Housing search を手動実行できます。push ではテストと小規模取得（最大3リクエスト）を実行します。
-手動実行は初期値10リクエスト、最大60。結果・途中状態は housing-results Artifact に保存します。公開リポジトリでは成果物も第三者に見られ得るため写真・ログイン情報を含めません。
+Actions の Housing search を手動実行できます。push ではテストと小規模取得（最大5リクエスト）を実行します。
+手動実行は初期値10リクエスト、最大60（通勤検索の検証は詳細3件まで）。結果・途中状態は housing-results Artifact に保存します。公開リポジトリでは成果物も第三者に見られ得るため写真・ログイン情報を含めません。
 実行前に利用規約・許可範囲を確認してください。robots.txtを毎回確認し、最低10秒間隔（robots.txtでより長い間隔が指定される場合はその指定を優先）・単一接続・拒否/解析異常時停止。全件取得を保証しません。
 ローカル: pip install -r requirements.txt; python -m unittest discover -s tests -v; python -m housing --limit 10
 検索URLは config/urls.json、採点は config/scoring.json。local/checkpoint.json を保持して再実行すれば続きから。検索範囲変更時は退避してください。
@@ -12,4 +12,4 @@ output/ に全件・星4以上のJSON/CSV/HTMLとreport.json。必須条件未�
 既存38件のCSV取り込み・道路地図連携・別掲載IDの同一住戸同定・Actions間の自動再開は今後の対応です。現状はArtifactからcheckpointを取得してローカルで再開できます。
 
 ## 通勤条件検索（開発中）
-確定条件は config/commute.json。7都県×2駅の14通りの検索URLを生成し、CIでは設定された東京都×岩本町の一覧1ページと詳細1件を検証します。駅徒歩は20分以内です。robots.txtに従い、取得不可・条件未確認の場合は停止します。全件取得・全詳細巡回はまだ行いません。エアコンは指定しません。
+確定条件は config/commute.json。7都県×2駅の14通りの検索URLを生成し、CIでは設定された東京都×岩本町の一覧1ページと詳細最大3件を検証します。主要項目の欠落・賃料や管理費の不一致は品質確認待ちとして記録します。駅徒歩は20分以内です。robots.txtに従い、取得不可・条件未確認の場合は停止します。全件取得・全詳細巡回はまだ行いません。エアコンは指定しません。

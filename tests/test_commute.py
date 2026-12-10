@@ -1,5 +1,6 @@
 import unittest
-from housing.commute import describe_form, search_url, search_patterns, filter_evidence, inspect_result, FORM_URL, LIST_URL
+from unittest.mock import patch, Mock
+from housing.commute import describe_form, search_url, search_patterns, filter_evidence, inspect_result, sample_urls, evaluate_sample, FORM_URL, LIST_URL
 import json
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -72,3 +73,18 @@ class CommuteTest(unittest.TestCase):
 
     def test_unknown_page_is_not_zero_results(self):
         self.assertEqual(inspect_result("<h1>検索</h1>", FORM_URL)["status"], "search-response-unverified")
+
+    def test_sample_urls(self):
+        self.assertEqual(sample_urls(["a", "b", "c", "d", "e"], 3), ["a", "c", "e"])
+        self.assertEqual(sample_urls(["a", "b"], 3), ["a", "b"])
+        self.assertEqual(sample_urls(["a", "b"], 1), ["a"])
+        self.assertEqual(sample_urls(["a"], 0), [])
+
+    def test_sample_quality_reports_conflicts_and_missing(self):
+        detail = {"rent-yen": 80000, "management-yen": 0, "address": "東京都", "walk-minutes": 10}
+        evidence = {"rent-yen": 90000, "management-yen": 0, "commute-minutes": None}
+        with patch("housing.commute.parse_detail", return_value=detail), patch("housing.commute.listing_evidence", return_value=evidence), patch("housing.commute.evaluate", side_effect=lambda row, config: row):
+            result = evaluate_sample(Mock(), "", "https://suumo.jp/chintai/bc_123/", {"destination": "岩本町"}, {})
+        self.assertEqual(result["missing-fields"], ["commute-minutes"])
+        self.assertEqual(result["price-conflicts"], {"rent-yen": {"detail": 80000, "list": 90000}})
+        self.assertEqual(result["detail"]["management-yen"], 0)
