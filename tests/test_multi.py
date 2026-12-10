@@ -258,3 +258,17 @@ class MultiTest(unittest.TestCase):
         self.assertEqual(report["excluded-details"], 1)
         self.assertEqual(report["unprocessed-details"], 0)
         self.assertEqual(state["page-errors"]["detail:" + REVIEWED_REDIRECT]["status"], "excluded")
+
+    def test_confirmed_unavailable_cached_listing_is_not_exported(self):
+        # 写真確認時に対象外と判明した掲載は保存済みでも候補出力から外す。
+        url = "https://suumo.jp/chintai/bc_100535311925/"
+        state = initialize(None, CONFIG)
+        pattern = prepare_patterns(state, CONFIG, "秋葉原")[0]
+        pattern["pages"] = []
+        pattern["evidence"] = {url: {}, OTHER: {}}
+        state["details"] = {url: {"rent-yen": 85000}, OTHER: {"rent-yen": 90000}}
+        rows, quality = build_rows(state, SCORING)
+        self.assertNotIn(url, rows)
+        self.assertNotIn(url, quality)
+        self.assertIn(url, state["details"])
+        self.assertIn(OTHER, rows)

@@ -23,3 +23,5 @@ output/ に全件・星4以上のJSON/CSV/HTMLとreport.json。必須条件未�
 浴槽の色は手動レビュー local/reviews.json の掲載URLごとに silver-bathtub を true（銀色）、false（銀色ではない）、null（未確認）で記録します。true は評価の上限を星3とし、星4以上の候補から外します。未確認に追加減点は行いません。CSV/JSONに判定値と評価上限を出力します。
 
 候補写真の確認は Candidate photo review ワークフローで実行します。候補ごとに浴室・間取り図・キッチン・洗濯機置き場の各1枚を検証し、重複URLは1回のみ取得します。公開CIでは画像本体を保存せず、出力JSON/CSVにURL、取得結果、空欄の手動判定列を保存します。画像からの評価は別工程です。個人PCでは `python -m tools.photo_probe --candidates output/candidates.json --report local/photo-review.json --count 0 --local-images local/photos` により利用条件の範囲内で保存できます。拒否や連続サーバー異常で停止します。
+
+写真確認時にサンヴェルデ306号室（bc_100535311925）が利用者確認済み対象外になったため、保存済みの履歴は残し、統合候補の出力から除外します。浴室写真だけを個人PCで取得する場合は `python -m tools.download_bath_photos local/housing_photo_review.csv` を実行します。既に検証済みの画像URLを利用し、local/bath-photos.zip に保存します。画像取得拒否や連続異常時は停止し、公開CIへ写真をアップロードしません。

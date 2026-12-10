@@ -29,6 +29,7 @@ REVIEWED_EXCLUSIONS = frozenset({
     "https://suumo.jp/chintai/bc_100533136081/",
     "https://suumo.jp/chintai/bc_100535441741/",
     "https://suumo.jp/chintai/bc_100536408645/",
+    "https://suumo.jp/chintai/bc_100535311925/",  # 利用者確認済み：サンヴェルデ306号室
 })
 DEFERRED_DETAIL_ERRORS = {"http-301", "http-302", "http-303", "http-307", "http-308", "http-404", "http-410"}
 SERVER_RETRY_SECONDS = 60
@@ -294,7 +295,8 @@ def build_rows(state, scoring):
     index = listing_index(active)
     rows, quality = {}, {}
     for url, matches in index.items():
-        if url not in state["details"]:
+        # 後日の掲載終了確認は、取得済みの履歴を保持したまま出力対象から外す。
+        if url in REVIEWED_EXCLUSIONS or url not in state["details"]:
             continue
         routes = {}
         evaluated = []
@@ -380,7 +382,7 @@ def main():
               if pattern["target"]["area"] not in EXCLUDED_AREAS.get(pattern["target"]["destination"], set())]
     combined = listing_index(active)
     report["combined-unique-listings"] = len(combined)
-    report["combined-excluded-details"] = len(excluded_urls(state).intersection(combined))
+    report["combined-excluded-details"] = len((excluded_urls(state) | REVIEWED_EXCLUSIONS).intersection(combined))
     report["combined-deferred-details"] = len(deferred_urls(state).intersection(combined))
     rows, quality = build_rows(state, scoring)
     report["quality-pending"] = sum(row["data-quality-pending"] for row in rows.values())
