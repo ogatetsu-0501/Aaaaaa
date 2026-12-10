@@ -35,6 +35,27 @@ class ScoringTest(unittest.TestCase):
         result = evaluate(dict(BASE, **{"walk-minutes": 25, "commute-minutes": 80}), CONFIG)
         self.assertEqual(result["stars"], 4)
 
+    def test_silver_bathtub_caps_rating(self):
+        # 他の条件が満点でも銀色の浴槽は星3、候補から外す。
+        result = evaluate(dict(BASE, **{"silver-bathtub": True}), CONFIG)
+        self.assertEqual(result["stars"], 3)
+        self.assertEqual(result["rating-cap"], 3)
+        self.assertFalse(result["candidate"])
+
+    def test_silver_bathtub_never_increases_rating(self):
+        result = evaluate(dict(BASE, **{"silver-bathtub": True, "area": 20, "shared": 2, "work": 1}), CONFIG)
+        self.assertEqual(result["stars"], 1)
+
+    def test_bathtub_color_unknown_or_not_silver(self):
+        # 不明は減点せず、確認済みの非銀色も従来通り評価する。
+        unknown = evaluate(BASE, CONFIG)
+        self.assertEqual(unknown["stars"], 5)
+        self.assertIn("silver-bathtub", unknown["unknown"])
+        known = evaluate(dict(BASE, **{"silver-bathtub": False}), CONFIG)
+        self.assertEqual(known["stars"], 5)
+        self.assertNotIn("silver-bathtub", known["unknown"])
+        self.assertIsNone(known["rating-cap"])
+
 class ParserTest(unittest.TestCase):
     def test_money(self):
         self.assertEqual(amount("8.5万円"), 85000)

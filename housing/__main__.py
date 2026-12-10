@@ -34,7 +34,7 @@ def export(state, report):
     candidates = [row for row in rows if row["candidate"]]
     report.update({"evaluated": len(rows), "candidates": len(candidates),
                    "confirmed-candidates": sum(not r["pending"] for r in candidates)})
-    keys = ["name", "address", "url", "known-monthly-yen", "layout", "area", "floor", "walk-minutes", "commute-minutes", "commute-transfers", "commute-destination", "commute-routes", "rent-yen", "management-yen", "parking-yen", "stars", "deductions", "penalties", "unknown", "pending", "rejected", "data-quality-pending"]
+    keys = ["name", "address", "url", "known-monthly-yen", "layout", "area", "floor", "walk-minutes", "commute-minutes", "commute-transfers", "commute-destination", "commute-routes", "rent-yen", "management-yen", "parking-yen", "stars", "deductions", "silver-bathtub", "rating-cap", "penalties", "unknown", "pending", "rejected", "data-quality-pending"]
     for name, group in (("all", rows), ("candidates", candidates)):
         write(Path(f"output/{name}.json"), group)
         with Path(f"output/{name}.csv").open("w", encoding="utf-8-sig", newline="") as f:

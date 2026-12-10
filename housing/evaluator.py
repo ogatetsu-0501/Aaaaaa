@@ -50,5 +50,15 @@ def evaluate(row, config):
         check(key, value, value or 0)
     score = sum(penalties.values())
     stars = 5 if score == 0 else 4 if score <= 2 else 3 if score <= 4 else 2 if score <= 6 else 1
+    # 銀色の浴槽は星3を上限とする。色が未確認なら従来の減点を維持する。
+    silver_bathtub = row.get("silver-bathtub")
+    if silver_bathtub is not None and not isinstance(silver_bathtub, bool):
+        raise ValueError("invalid silver-bathtub review")
+    rating_cap = 3 if silver_bathtub else None
+    if rating_cap:
+        stars = min(stars, rating_cap)
+    if silver_bathtub is None:
+        unknown.append("silver-bathtub")
     return dict(row, **{"known-monthly-yen": total, "penalties": penalties, "unknown": unknown, "deductions": score,
+        "silver-bathtub": silver_bathtub, "rating-cap": rating_cap,
         "stars": stars, "rejected": rejected, "pending": pending, "candidate": not rejected and stars >= 4})
