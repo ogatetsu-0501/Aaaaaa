@@ -9,7 +9,9 @@ ORIGIN = "https://suumo.jp"
 MIN_REQUEST_INTERVAL_SECONDS = 10
 
 class StopSearch(RuntimeError):
-    pass
+    def __init__(self, reason, url=None):
+        super().__init__(reason)
+        self.url = url
 
 def valid_url(url):
     p = urlsplit(url)
@@ -40,9 +42,9 @@ class Client:
             else:
                 response = self.session.post(url, data=data, timeout=25, allow_redirects=False)
         except requests.RequestException:
-            raise StopSearch("network-error") from None
+            raise StopSearch("network-error", url) from None
         if response.status_code != 200:
-            raise StopSearch(f"http-{response.status_code}")
+            raise StopSearch(f"http-{response.status_code}", url)
         return response
 
     def get(self, url):
@@ -59,12 +61,12 @@ class Client:
         if self.robots is None:
             response = self.request(ORIGIN + "/robots.txt")
             if "user-agent:" not in response.text.lower():
-                raise StopSearch("invalid-robots")
+                raise StopSearch("invalid-robots", ORIGIN + "/robots.txt")
             self.robots = Protego.parse(response.text)
             self.delay = max(MIN_REQUEST_INTERVAL_SECONDS, self.robots.crawl_delay(AGENT) or 0)
         if not self.robots.can_fetch(url, AGENT):
-            raise StopSearch("robots-disallowed")
+            raise StopSearch("robots-disallowed", url)
         response = self.request(url, data)
         if "text/html" not in response.headers.get("Content-Type", "").lower():
-            raise StopSearch("unexpected-content")
+            raise StopSearch("unexpected-content", url)
         return response.content

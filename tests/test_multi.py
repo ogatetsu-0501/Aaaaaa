@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from housing.crawl import new_state
 from housing.client import StopSearch
-from housing.multi import initialize, prepare_patterns, collect, build_rows, summarize
+from housing.multi import initialize, prepare_patterns, collect, build_rows, summarize, REVIEWED_REDIRECT
 
 CONFIG = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
 SCORING = json.loads(Path("config/scoring.json").read_text(encoding="utf-8"))
@@ -90,3 +90,33 @@ class MultiTest(unittest.TestCase):
         self.assertEqual(len(second), 7)
         self.assertIn("栃木県", {p["target"]["area"] for p in second})
         self.assertIn("群馬県", {p["target"]["area"] for p in second})
+
+    def test_reviewed_redirect_is_deferred_and_reported(self):
+        state = initialize(None, CONFIG)
+        pattern = prepare_patterns(state, CONFIG, "岩本町")[0]
+        pattern["pages"] = []
+        pattern["evidence"] = {REVIEWED_REDIRECT: {}, OTHER: {}}
+        client = Mock(limit=None, count=0)
+        with tempfile.TemporaryDirectory() as folder, patch("housing.multi.parse_detail", return_value={"rent-yen": 85000}):
+            status = collect(client, state, [pattern], Path(folder) / "checkpoint.json")
+        self.assertEqual(status, "detail-review-required")
+        client.get.assert_called_once_with(OTHER)
+        report = summarize(state, [pattern], status, 1)
+        self.assertEqual(report["details-read"], 1)
+        self.assertEqual(report["deferred-details"], 1)
+        self.assertFalse(report["complete"])
+        self.assertEqual(state["page-errors"]["detail:" + REVIEWED_REDIRECT]["reason"], "http-301")
+
+    def test_unreviewed_detail_failure_records_url_and_stops(self):
+        state = initialize(None, CONFIG)
+        pattern = prepare_patterns(state, CONFIG, "岩本町")[0]
+        pattern["pages"] = []
+        pattern["evidence"] = {URL: {}, OTHER: {}}
+        client = Mock(limit=None, count=0)
+        client.get.side_effect = StopSearch("http-403", URL)
+        with tempfile.TemporaryDirectory() as folder:
+            status = collect(client, state, [pattern], Path(folder) / "checkpoint.json")
+        self.assertEqual(status, "http-403")
+        client.get.assert_called_once_with(URL)
+        self.assertEqual(state["page-errors"]["detail:" + URL]["request-url"], URL)
+        self.assertEqual(state["page-errors"]["detail:" + URL]["status"], "stopped")

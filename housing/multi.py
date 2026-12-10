@@ -1,5 +1,6 @@
 """複数の都県・目的駅を巡回し、同じ掲載IDの物件詳細を共有する。"""
 import argparse
+import csv
 import json
 import os
 import time
@@ -15,6 +16,9 @@ VERSION = 2
 ROUTE_FIELDS = ("commute-minutes", "commute-transfers")
 # 利用者が岩本町検索で該当物件なしと確認した地域。秋葉原の検索条件は変更しない。
 EXCLUDED_AREAS = {"岩本町": {"栃木県", "群馬県"}}
+# 旧runのチェックポイントと取得順を照合した結果。掲載終了とは断定しない。
+REVIEWED_REDIRECT = "https://suumo.jp/chintai/bc_100506848322/"
+ERROR_FIELDS = ("stage", "url", "request-url", "areas", "destinations", "reason", "status")
 
 def pattern_id(config):
     return config["area-code"] + "-" + config["station-code"]
@@ -66,6 +70,58 @@ def listing_index(patterns):
             index.setdefault(url, []).append((pattern, evidence))
     return index
 
+def record_error(state, stage, url, patterns, error, status):
+    # エラーの対象ページと実際のHTTPリクエスト先を区別して保存する。
+    key = stage + ":" + url
+    state.setdefault("page-errors", {})[key] = {
+        "stage": stage, "url": url, "request-url": getattr(error, "url", None) or url,
+        "areas": "、".join(sorted({p["target"]["area"] for p in patterns})),
+        "destinations": "、".join(sorted({p["target"]["destination"] for p in patterns})),
+        "reason": str(error), "status": status}
+
+def resolve_error(state, stage, url):
+    entry = state.get("page-errors", {}).get(stage + ":" + url)
+    if entry:
+        entry["status"] = "resolved"
+
+def restore_reviewed_errors(state):
+    # 既存チェックポイントに残る一覧診断と、調査済みの301をエラー履歴に引き継ぐ。
+    errors = state.setdefault("page-errors", {})
+    for pattern in state["patterns"].values():
+        target = pattern["target"]
+        diagnostic = pattern.get("list-diagnostic")
+        if diagnostic and pattern["pages"]:
+            url = pattern["pages"][0]
+            excluded = target["area"] in EXCLUDED_AREAS.get(target["destination"], set())
+            if excluded or "list:" + url not in errors:
+                record_error(state, "list", url, [pattern], StopSearch(diagnostic["status"]),
+                             "excluded" if excluded else "review-required")
+    matches = listing_index(state["patterns"].values()).get(REVIEWED_REDIRECT, [])
+    if matches and REVIEWED_REDIRECT not in state["details"] and "detail:" + REVIEWED_REDIRECT not in errors:
+        record_error(state, "detail", REVIEWED_REDIRECT, [p for p, _ in matches],
+                     StopSearch("http-301"), "deferred")
+
+def deferred_urls(state):
+    return {entry["url"] for entry in state.get("page-errors", {}).values()
+            if entry["stage"] == "detail" and entry["status"] == "deferred"
+            and entry["url"] not in state["details"]}
+
+def export_errors(state):
+    # 終了時にログとCSV/JSONを出力する。復旧済み・対象外も履歴として残す。
+    errors = list(state.get("page-errors", {}).values())
+    write(Path("output/page-errors.json"), errors)
+    with Path("output/page-errors.csv").open("w", encoding="utf-8-sig", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=ERROR_FIELDS)
+        writer.writeheader()
+        for entry in errors:
+            safe = {key: "'" + value if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
+                    for key, value in entry.items()}
+            writer.writerow(safe)
+    print(f"[エラーページ一覧] {len(errors)}件", flush=True)
+    for entry in errors:
+        print(json.dumps(entry, ensure_ascii=False), flush=True)
+    return errors
+
 def check_budget(client, deadline):
     # 件数上限は任意。Actionsの実行時間上限に達する前に保存して終了する。
     if client.limit is not None and client.count >= client.limit:
@@ -77,6 +133,7 @@ def collect(client, state, patterns, checkpoint, deadline=None):
     status = "complete"
     initial = len(state["details"])
     unresolved = []
+    restore_reviewed_errors(state)
     try:
         print(f"[開始] 共通キャッシュ詳細 {initial}件", flush=True)
         # 先に全都県の一覧を確定して、重複を除いた新規取得数を把握する。
@@ -86,41 +143,57 @@ def collect(client, state, patterns, checkpoint, deadline=None):
             print(f'[検索] {label} / 一覧取得済み {len(pattern["seen-pages"])}ページ', flush=True)
             while pattern["pages"]:
                 check_budget(client, deadline)
+                url = pattern["pages"][0]
                 try:
                     read_page(client, pattern)
                 except StopSearch as error:
                     # 検索フォームだけが返る地域は未確認のまま残す。
                     # HTTP拒否・robots拒否・その他の異常は全体を停止する。
-                    if str(error) != "search-form-only":
+                    is_form_only = str(error) == "search-form-only"
+                    record_error(state, "list", url, [pattern], error,
+                                 "review-required" if is_form_only else "stopped")
+                    if not is_form_only:
                         raise
                     unresolved.append(label)
                     write(checkpoint, state)
                     print(f'[一覧確認待ち] {label} / {json.dumps(pattern.get("list-diagnostic", {}), ensure_ascii=False)}', flush=True)
                     break
+                resolve_error(state, "list", url)
                 write(checkpoint, state)
                 print(f'[一覧] {label} / {len(pattern["seen-pages"])}ページ / {len(pattern["evidence"])}件', flush=True)
             if not pattern["pages"]:
                 print(f'[一覧完了] {label} / {len(pattern["evidence"])}件', flush=True)
         index = listing_index(patterns)
-        pending = [url for url in index if url not in state["details"]]
-        reused = len(index) - len(pending)
+        deferred = deferred_urls(state).intersection(index)
+        pending = [url for url in index if url not in state["details"] and url not in deferred]
+        reused = sum(url in state["details"] for url in index)
         total = len(index)
         planned = len(pending)
         scope = "確認済み一覧" if unresolved else "全"
         print(f"[取得予定] {scope}{total}件 / 詳細再利用{reused}件 / 今回取得予定{planned}件", flush=True)
+        print(f"[取得保留] {len(deferred)}件", flush=True)
         if unresolved:
             print(f"[未確定地域] {'、'.join(unresolved)}", flush=True)
         for count, url in enumerate(pending, 1):
             check_budget(client, deadline)
-            if not valid_url(url) or not DETAIL.fullmatch(urlsplit(url).path):
-                raise StopSearch("invalid-detail-url")
-            # 一つの掲載IDの詳細ページは一度だけ取得する。
-            state["details"][url] = shared_detail(parse_detail(client.get(url), url))
+            try:
+                if not valid_url(url) or not DETAIL.fullmatch(urlsplit(url).path):
+                    raise StopSearch("invalid-detail-url")
+                # 一つの掲載IDの詳細ページは一度だけ取得する。
+                state["details"][url] = shared_detail(parse_detail(client.get(url), url))
+            except StopSearch as error:
+                # 未確認のリダイレクトやアクセス拒否は自動回避しない。
+                record_error(state, "detail", url, [p for p, _ in index[url]], error, "stopped")
+                print(f"[詳細停止] {url} / {error}", flush=True)
+                raise
+            resolve_error(state, "detail", url)
             write(checkpoint, state)
             if count % PROGRESS_INTERVAL == 0 or count == planned:
                 print(f"[詳細] 今回 {count}/{planned}件 / 累計 {reused + count}/{total}件 / 残り {planned - count}件", flush=True)
         if unresolved:
             status = "list-review-required"
+        elif deferred:
+            status = "detail-review-required"
     except StopSearch as error:
         status = str(error)
         print(f'[停止] {status} / 共通キャッシュ詳細 {len(state["details"])}件', flush=True)
@@ -174,13 +247,16 @@ def summarize(state, patterns, status, requests):
         areas.append({"area": pattern["target"]["area"], "destination": pattern["target"]["destination"],
             "pages-read": len(pattern["seen-pages"]), "listings": len(urls),
             "details-read": complete_details, "list-complete": not pattern["pages"],
+            "deferred-details": sum(url in deferred_urls(state) for url in urls),
             "list-diagnostic": pattern.get("list-diagnostic"),
             "complete": not pattern["pages"] and complete_details == len(urls)})
     return {"status": status, "complete": status == "complete" and all(area["complete"] for area in areas),
             "requests": requests, "areas": areas, "unique-listings": len(index),
             "details-read": sum(url in state["details"] for url in index),
             "remaining-details": sum(url not in state["details"] for url in index),
-            "cache-size": len(state["details"])}
+            "cache-size": len(state["details"]),
+            "deferred-details": len(deferred_urls(state).intersection(index)),
+            "page-error-count": len(state.get("page-errors", {}))}
 
 def main():
     parser = argparse.ArgumentParser()
@@ -213,8 +289,9 @@ def main():
     write(Path("output/commute-patterns.json"), [{"area": p["area"], "destination": p["destination"], "url": search_url(p)} for p in search_patterns(config)])
     write(Path("output/quality.json"), quality)
     export({"rows": rows}, report)
+    export_errors(state)
     print(json.dumps(report, ensure_ascii=False), flush=True)
-    return 0 if status in ("complete", "request-limit", "time-limit") else 1
+    return 0 if status in ("complete", "request-limit", "time-limit", "detail-review-required") else 1
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -53,7 +53,7 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           INPUT_RUN: ${{ inputs.checkpoint-run-id }}
           # 診断済みの今回の失敗runに限り、保存データを引き継ぐ。
-          REVIEWED_RUN: "48499625400"
+          REVIEWED_RUN: "48501444725"
           # 進行中の旧版runは一覧確認待ちのみの場合に限り復元を許可する。
           REVIEW_PENDING_RUN: "48500883547"
         run: |
@@ -68,7 +68,12 @@ jobs:
                 echo "::error::Previous run was not successful; inspect it before resuming."
                 exit 1
               fi
-              run_id="$previous_id"
+              # 直近の失敗runは復元検査で停止したため、元の326件の成果物を利用する。
+              if [[ "$previous_id" == "$REVIEWED_RUN" ]]; then
+                run_id="48500883547"
+              else
+                run_id="$previous_id"
+              fi
             fi
           fi
           if [[ -n "$run_id" && ! "$run_id" =~ ^[0-9]+$ ]]; then
@@ -94,7 +99,7 @@ jobs:
           if [[ "${{ steps.checkpoint.outputs.run-id }}" == "48500883547" ]]; then
             status="$(jq -r '.status' restored/output/report.json)"
             case "$status" in
-              complete|list-review-required|request-limit|time-limit) ;;
+              complete|list-review-required|request-limit|time-limit|http-301) ;;
               *) echo "::error::Previous search stopped unexpectedly: $status"; exit 1 ;;
             esac
           fi
