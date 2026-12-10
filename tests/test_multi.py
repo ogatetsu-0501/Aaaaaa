@@ -120,3 +120,55 @@ class MultiTest(unittest.TestCase):
         client.get.assert_called_once_with(URL)
         self.assertEqual(state["page-errors"]["detail:" + URL]["request-url"], URL)
         self.assertEqual(state["page-errors"]["detail:" + URL]["status"], "stopped")
+
+    def test_listing_redirect_or_gone_is_deferred(self):
+        # 個別の物件だけ保留にして、次の物件へ進む。
+        for reason in ("http-301", "http-302", "http-404", "http-410"):
+            with self.subTest(reason=reason):
+                state = initialize(None, CONFIG)
+                pattern = prepare_patterns(state, CONFIG, "岩本町")[0]
+                pattern["pages"] = []
+                pattern["evidence"] = {URL: {}, OTHER: {}}
+                client = Mock(limit=None, count=0)
+                client.get.side_effect = [StopSearch(reason, URL, "https://suumo.jp/library/example/"), b""]
+                with tempfile.TemporaryDirectory() as folder, patch("housing.multi.parse_detail", return_value={"rent-yen": 85000}):
+                    status = collect(client, state, [pattern], Path(folder) / "checkpoint.json")
+                self.assertEqual(status, "detail-review-required")
+                self.assertEqual(client.get.call_count, 2)
+                self.assertIn(OTHER, state["details"])
+                self.assertNotIn(URL, state["details"])
+                entry = state["page-errors"]["detail:" + URL]
+                self.assertEqual(entry["status"], "deferred")
+                self.assertEqual(entry["redirect-url"], "https://suumo.jp/library/example/")
+                report = summarize(state, [pattern], status, 2)
+                self.assertEqual(report["deferred-details"], 1)
+                self.assertEqual(report["unprocessed-details"], 0)
+
+    def test_robots_redirect_and_rate_limit_stop(self):
+        # 物件個別のエラーとサイト全体の異常を混同しない。
+        for reason, request_url in (("http-301", "https://suumo.jp/robots.txt"), ("http-429", URL)):
+            with self.subTest(reason=reason):
+                state = initialize(None, CONFIG)
+                pattern = prepare_patterns(state, CONFIG, "岩本町")[0]
+                pattern["pages"] = []
+                pattern["evidence"] = {URL: {}, OTHER: {}}
+                client = Mock(limit=None, count=0)
+                client.get.side_effect = StopSearch(reason, request_url)
+                with tempfile.TemporaryDirectory() as folder:
+                    status = collect(client, state, [pattern], Path(folder) / "checkpoint.json")
+                self.assertEqual(status, reason)
+                client.get.assert_called_once_with(URL)
+                self.assertEqual(state["page-errors"]["detail:" + URL]["status"], "stopped")
+
+    def test_restore_stopped_listing_redirect(self):
+        state = initialize(None, CONFIG)
+        pattern = prepare_patterns(state, CONFIG, "岩本町")[0]
+        pattern["pages"] = []
+        pattern["evidence"] = {URL: {}, OTHER: {}}
+        state["page-errors"] = {"detail:" + URL: {"stage": "detail", "url": URL, "request-url": URL, "reason": "http-301", "status": "stopped"}}
+        client = Mock(limit=None, count=0)
+        with tempfile.TemporaryDirectory() as folder, patch("housing.multi.parse_detail", return_value={"rent-yen": 85000}):
+            status = collect(client, state, [pattern], Path(folder) / "checkpoint.json")
+        self.assertEqual(status, "detail-review-required")
+        client.get.assert_called_once_with(OTHER)
+        self.assertEqual(state["page-errors"]["detail:" + URL]["status"], "deferred")

@@ -135,3 +135,13 @@ class ClientTest(unittest.TestCase):
         client.session.get = Mock(return_value=Mock(status_code=200))
         client.request("https://suumo.jp/chintai/")
         self.assertEqual(client.count, 61)
+
+    def test_redirect_records_destination_without_following(self):
+        client = Client()
+        client.session.get = Mock(return_value=Mock(status_code=301, headers={"Location": "/library/example/?token=secret"}))
+        url = "https://suumo.jp/chintai/bc_123/"
+        with self.assertRaisesRegex(StopSearch, "http-301") as error:
+            client.request(url)
+        self.assertEqual(error.exception.url, url)
+        self.assertEqual(error.exception.redirect_url, "https://suumo.jp/library/example/")
+        client.session.get.assert_called_once_with(url, timeout=25, allow_redirects=False)

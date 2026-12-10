@@ -18,7 +18,8 @@ ROUTE_FIELDS = ("commute-minutes", "commute-transfers")
 EXCLUDED_AREAS = {"岩本町": {"栃木県", "群馬県"}}
 # 旧runのチェックポイントと取得順を照合した結果。掲載終了とは断定しない。
 REVIEWED_REDIRECT = "https://suumo.jp/chintai/bc_100506848322/"
-ERROR_FIELDS = ("stage", "url", "request-url", "areas", "destinations", "reason", "status")
+DEFERRED_DETAIL_ERRORS = {"http-301", "http-302", "http-303", "http-307", "http-308", "http-404", "http-410"}
+ERROR_FIELDS = ("stage", "url", "request-url", "redirect-url", "areas", "destinations", "reason", "status")
 
 def pattern_id(config):
     return config["area-code"] + "-" + config["station-code"]
@@ -75,6 +76,7 @@ def record_error(state, stage, url, patterns, error, status):
     key = stage + ":" + url
     state.setdefault("page-errors", {})[key] = {
         "stage": stage, "url": url, "request-url": getattr(error, "url", None) or url,
+        "redirect-url": getattr(error, "redirect_url", None) or "",
         "areas": "、".join(sorted({p["target"]["area"] for p in patterns})),
         "destinations": "、".join(sorted({p["target"]["destination"] for p in patterns})),
         "reason": str(error), "status": status}
@@ -96,6 +98,11 @@ def restore_reviewed_errors(state):
             if excluded or "list:" + url not in errors:
                 record_error(state, "list", url, [pattern], StopSearch(diagnostic["status"]),
                              "excluded" if excluded else "review-required")
+    # 過去に実際の詳細URLで停止した同種のエラーも保留に移す。
+    for entry in errors.values():
+        if entry["stage"] == "detail" and entry["reason"] in DEFERRED_DETAIL_ERRORS and entry["request-url"] == entry["url"] and entry["status"] == "stopped":
+            entry["status"] = "deferred"
+        entry.setdefault("redirect-url", "")
     matches = listing_index(state["patterns"].values()).get(REVIEWED_REDIRECT, [])
     if matches and REVIEWED_REDIRECT not in state["details"] and "detail:" + REVIEWED_REDIRECT not in errors:
         record_error(state, "detail", REVIEWED_REDIRECT, [p for p, _ in matches],
@@ -182,14 +189,23 @@ def collect(client, state, patterns, checkpoint, deadline=None):
                 # 一つの掲載IDの詳細ページは一度だけ取得する。
                 state["details"][url] = shared_detail(parse_detail(client.get(url), url))
             except StopSearch as error:
-                # 未確認のリダイレクトやアクセス拒否は自動回避しない。
-                record_error(state, "detail", url, [p for p, _ in index[url]], error, "stopped")
-                print(f"[詳細停止] {url} / {error}", flush=True)
-                raise
-            resolve_error(state, "detail", url)
-            write(checkpoint, state)
+                # 個別掲載の転送・不存在だけを保留する。robots.txtや一覧の異常、
+                # アクセス拒否・制限等は従来どおり全体停止とする。
+                is_deferred = str(error) in DEFERRED_DETAIL_ERRORS and error.url == url
+                record_error(state, "detail", url, [p for p, _ in index[url]], error,
+                             "deferred" if is_deferred else "stopped")
+                write(checkpoint, state)
+                if not is_deferred:
+                    print(f"[詳細停止] {url} / {error}", flush=True)
+                    raise
+                deferred.add(url)
+                print(f"[詳細保留] {url} / {error}", flush=True)
+            else:
+                resolve_error(state, "detail", url)
+                write(checkpoint, state)
             if count % PROGRESS_INTERVAL == 0 or count == planned:
-                print(f"[詳細] 今回 {count}/{planned}件 / 累計 {reused + count}/{total}件 / 残り {planned - count}件", flush=True)
+                completed = sum(url in state["details"] for url in index)
+                print(f"[詳細] 今回処理 {count}/{planned}件 / 累計取得 {completed}/{total}件 / 保留 {len(deferred)}件 / 未処理 {planned - count}件", flush=True)
         if unresolved:
             status = "list-review-required"
         elif deferred:
@@ -254,6 +270,7 @@ def summarize(state, patterns, status, requests):
             "requests": requests, "areas": areas, "unique-listings": len(index),
             "details-read": sum(url in state["details"] for url in index),
             "remaining-details": sum(url not in state["details"] for url in index),
+        "unprocessed-details": sum(url not in state["details"] and url not in deferred_urls(state) for url in index),
             "cache-size": len(state["details"]),
             "deferred-details": len(deferred_urls(state).intersection(index)),
             "page-error-count": len(state.get("page-errors", {}))}

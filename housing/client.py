@@ -1,6 +1,6 @@
 """アクセス制限とリクエスト間隔を管理する。"""
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urljoin, urlunsplit
 import requests
 from protego import Protego
 
@@ -9,9 +9,10 @@ ORIGIN = "https://suumo.jp"
 MIN_REQUEST_INTERVAL_SECONDS = 10
 
 class StopSearch(RuntimeError):
-    def __init__(self, reason, url=None):
+    def __init__(self, reason, url=None, redirect_url=None):
         super().__init__(reason)
         self.url = url
+        self.redirect_url = redirect_url
 
 def valid_url(url):
     p = urlsplit(url)
@@ -44,7 +45,15 @@ class Client:
         except requests.RequestException:
             raise StopSearch("network-error", url) from None
         if response.status_code != 200:
-            raise StopSearch(f"http-{response.status_code}", url)
+            # 転送先は記録するだけ。追跡せず、認証情報やクエリは保存しない。
+            redirect_url = None
+            if response.status_code in (301, 302, 303, 307, 308):
+                location = response.headers.get("Location")
+                if location:
+                    target = urlsplit(urljoin(url, location))
+                    if target.scheme in ("http", "https") and target.hostname:
+                        redirect_url = urlunsplit((target.scheme, target.hostname, target.path, "", ""))
+            raise StopSearch(f"http-{response.status_code}", url, redirect_url)
         return response
 
     def get(self, url):

@@ -52,10 +52,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.ref_name }}
           INPUT_RUN: ${{ inputs.checkpoint-run-id }}
-          # 診断済みの今回の失敗runに限り、保存データを引き継ぐ。
-          REVIEWED_RUN: "48501444725"
-          # 進行中の旧版runは一覧確認待ちのみの場合に限り復元を許可する。
-          REVIEW_PENDING_RUN: "48500883547"
+          # 今回は調査済みの個別301で停止したrunの復元を許可する。
+          REVIEWED_RUN: "48506434509"
         run: |
           set -euo pipefail
           run_id="$INPUT_RUN"
@@ -64,16 +62,11 @@ jobs:
             if [[ -n "$previous" ]]; then
               conclusion="$(jq -r '.conclusion' <<< "$previous")"
               previous_id="$(jq -r '.id' <<< "$previous")"
-              if [[ "$conclusion" != "success" && "$previous_id" != "$REVIEWED_RUN" && "$previous_id" != "$REVIEW_PENDING_RUN" ]]; then
+              if [[ "$conclusion" != "success" && "$previous_id" != "$REVIEWED_RUN" ]]; then
                 echo "::error::Previous run was not successful; inspect it before resuming."
                 exit 1
               fi
-              # 直近の失敗runは復元検査で停止したため、元の326件の成果物を利用する。
-              if [[ "$previous_id" == "$REVIEWED_RUN" ]]; then
-                run_id="48500883547"
-              else
-                run_id="$previous_id"
-              fi
+              run_id="$previous_id"
             fi
           fi
           if [[ -n "$run_id" && ! "$run_id" =~ ^[0-9]+$ ]]; then
@@ -96,10 +89,10 @@ jobs:
           mkdir -p local
           cp restored/local/commute-checkpoint.json local/commute-checkpoint.json
           # 確認待ち以外の失敗（HTTP拒否・通信障害等）は自動再試行しない。
-          if [[ "${{ steps.checkpoint.outputs.run-id }}" == "48500883547" ]]; then
+          if [[ "${{ steps.checkpoint.outputs.run-id }}" == "48506434509" ]]; then
             status="$(jq -r '.status' restored/output/report.json)"
             case "$status" in
-              complete|list-review-required|request-limit|time-limit|http-301) ;;
+              complete|list-review-required|detail-review-required|request-limit|time-limit|http-301) ;;
               *) echo "::error::Previous search stopped unexpectedly: $status"; exit 1 ;;
             esac
           fi
