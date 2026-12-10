@@ -77,8 +77,8 @@ def walking_minutes(text):
     return min(map(int, matches)) if matches else None
 
 def listing_evidence(markup, url, destination):
-    # 同じ掲載IDの行と、その行を含む建物カードだけから補完情報を取得する。
-    soup = BeautifulSoup(markup, "html.parser")
+    # 同じ掲載IDの行を特定する。一覧全体のHTMLは再解析せず再利用できる。
+    soup = markup if isinstance(markup, BeautifulSoup) else BeautifulSoup(markup, "html.parser")
     listing_id = urlsplit(url).path
     for anchor in soup.select("a[href]"):
         target = urlsplit(urljoin(url, anchor["href"]))

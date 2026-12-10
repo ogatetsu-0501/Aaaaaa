@@ -14,6 +14,14 @@ on:
         default: ''
         required: false
         type: string
+      destination:
+        description: 'Commute destination for all seven prefectures'
+        default: '岩本町'
+        required: true
+        type: choice
+        options:
+          - 岩本町
+          - 秋葉原
       checkpoint-run-id:
         description: 'Previous run ID to resume (optional)'
         required: false
@@ -80,7 +88,9 @@ jobs:
       - name: Search all remaining listings
         env:
           REQUEST_LIMIT: ${{ inputs.max-requests }}
-        run: python -m housing.crawl
+          SEARCH_TIME_BUDGET_SECONDS: '19800'
+          DESTINATION: ${{ inputs.destination || '岩本町' }}
+        run: python -m housing.multi --destination "$DESTINATION"
       - name: Save results and checkpoint
         if: always()
         uses: actions/upload-artifact@v4

@@ -8,6 +8,7 @@ from .__main__ import read, write, export
 from .client import Client, StopSearch, valid_url
 from .commute import search_url, search_patterns, inspect_result, filter_evidence, evaluate_evidence
 from .parser import listing_evidence, parse_detail, DETAIL
+from bs4 import BeautifulSoup
 
 CHECKPOINT = Path("local/commute-checkpoint.json")
 SCHEMA_VERSION = 1
@@ -55,7 +56,8 @@ def read_page(client, state):
         raise StopSearch("invalid-detail-url")
     known = set(state["details"]) | set(state["seen-details"])
     new_links = [link for link in links if link not in known]
-    evidence = {link: listing_evidence(markup, link, state["target"]["destination"])
+    soup = BeautifulSoup(markup, "html.parser")
+    evidence = {link: listing_evidence(soup, link, state["target"]["destination"])
                 for link in new_links}
     # 検索ページを読み直さなくても一覧由来の情報を再利用できる。
     state["evidence"].update(evidence)

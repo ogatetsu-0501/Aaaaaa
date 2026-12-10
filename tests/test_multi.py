@@ -1,0 +1,55 @@
+"""複数都県・目的駅の統合と旧データの引き継ぎを検証する。"""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+from housing.crawl import new_state
+from housing.multi import initialize, prepare_patterns, collect, build_rows, summarize
+
+CONFIG = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
+SCORING = json.loads(Path("config/scoring.json").read_text(encoding="utf-8"))
+URL = "https://suumo.jp/chintai/bc_123/"
+OTHER = "https://suumo.jp/chintai/bc_456/"
+
+class MultiTest(unittest.TestCase):
+    def test_migrate_and_reuse(self):
+        old = new_state(CONFIG)
+        old["pages"] = []
+        old["seen-pages"] = [1]
+        old["seen-details"] = [URL]
+        old["evidence"] = {URL: {"commute-minutes": 40, "commute-transfers": 1}}
+        old["rows"] = {URL: {"rent-yen": 89000, "commute-minutes": 40, "commute-transfers": 1}}
+        state = initialize(old, CONFIG)
+        patterns = prepare_patterns(state, CONFIG, "岩本町")
+        self.assertEqual(len(patterns), 7)
+        self.assertEqual(patterns[0]["pages"], [])
+        self.assertEqual(state["details"][URL], {"rent-yen": 89000})
+        self.assertEqual(patterns[0]["evidence"][URL]["commute-minutes"], 40)
+
+    def test_cross_station_reuse_and_routes(self):
+        state = initialize(None, CONFIG)
+        first = prepare_patterns(state, CONFIG, "岩本町")[0]
+        second = prepare_patterns(state, CONFIG, "秋葉原")[0]
+        for pattern in (first, second):
+            pattern["pages"] = []
+        first["evidence"] = {URL: {"commute-minutes": 40, "commute-transfers": 1}}
+        second["evidence"] = {URL: {"commute-minutes": 35, "commute-transfers": 0}, OTHER: {"commute-minutes": 50}}
+        state["details"][URL] = {"rent-yen": 80000, "management-yen": 0, "address": "東京都", "walk-minutes": 10}
+        client = Mock(limit=None, count=0)
+        with tempfile.TemporaryDirectory() as folder, patch("housing.multi.parse_detail", return_value={"rent-yen": 85000}):
+            status = collect(client, state, [second], Path(folder) / "checkpoint.json")
+        self.assertEqual(status, "complete")
+        client.get.assert_called_once_with(OTHER)
+        rows, _ = build_rows(state, SCORING)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[URL]["commute-routes"]["岩本町"]["minutes"], 40)
+        self.assertEqual(rows[URL]["commute-routes"]["秋葉原"]["transfers"], 0)
+        self.assertEqual(rows[URL]["commute-destination"], "秋葉原")
+        self.assertEqual(summarize(state, [first, second], status, 1)["unique-listings"], 2)
+
+    def test_reject_changed_conditions(self):
+        old = new_state(CONFIG)
+        changed = dict(CONFIG, **{"walk-max-minutes": 15})
+        with self.assertRaises(ValueError):
+            initialize(old, changed)
