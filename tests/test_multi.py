@@ -172,3 +172,69 @@ class MultiTest(unittest.TestCase):
         self.assertEqual(status, "detail-review-required")
         client.get.assert_called_once_with(OTHER)
         self.assertEqual(state["page-errors"]["detail:" + URL]["status"], "deferred")
+
+    def test_server_retry_succeeds_and_records_recovery(self):
+        state = initialize(None, CONFIG)
+        pattern = prepare_patterns(state, CONFIG, "岩本町")[0]
+        pattern["pages"] = []
+        pattern["evidence"] = {URL: {}, OTHER: {}}
+        client = Mock(limit=None, count=0, delay=10)
+        client.get.side_effect = [StopSearch("http-500", URL), b"", b""]
+        with tempfile.TemporaryDirectory() as folder, patch("housing.multi.time.sleep") as wait, patch("housing.multi.parse_detail", return_value={"rent-yen": 85000}):
+            status = collect(client, state, [pattern], Path(folder) / "checkpoint.json")
+        self.assertEqual(status, "complete")
+        wait.assert_called_once_with(60)
+        self.assertEqual([call.args[0] for call in client.get.call_args_list], [URL, URL, OTHER])
+        entry = state["page-errors"]["detail:" + URL]
+        self.assertEqual(entry["status"], "resolved")
+        self.assertEqual(entry["retry-count"], 1)
+
+    def test_server_retry_failure_defers_one_listing(self):
+        for reason in ("http-500", "http-502", "http-503", "http-504"):
+            with self.subTest(reason=reason):
+                state = initialize(None, CONFIG)
+                pattern = prepare_patterns(state, CONFIG, "岩本町")[0]
+                pattern["pages"] = []
+                pattern["evidence"] = {URL: {}, OTHER: {}}
+                client = Mock(limit=None, count=0, delay=10)
+                client.get.side_effect = [StopSearch(reason, URL, retry_after=90), StopSearch(reason, URL), b""]
+                with tempfile.TemporaryDirectory() as folder, patch("housing.multi.time.sleep") as wait, patch("housing.multi.parse_detail", return_value={"rent-yen": 85000}):
+                    status = collect(client, state, [pattern], Path(folder) / "checkpoint.json")
+                self.assertEqual(status, "detail-review-required")
+                wait.assert_called_once_with(90)
+                self.assertIn(OTHER, state["details"])
+                self.assertNotIn(URL, state["details"])
+                self.assertEqual(state["page-errors"]["detail:" + URL]["retry-count"], 1)
+
+    def test_two_consecutive_persistent_server_errors_stop(self):
+        state = initialize(None, CONFIG)
+        pattern = prepare_patterns(state, CONFIG, "岩本町")[0]
+        pattern["pages"] = []
+        third = "https://suumo.jp/chintai/bc_789/"
+        pattern["evidence"] = {URL: {}, OTHER: {}, third: {}}
+        client = Mock(limit=None, count=0, delay=10)
+        client.get.side_effect = [StopSearch("http-500", URL), StopSearch("http-500", URL),
+                                  StopSearch("http-503", OTHER), StopSearch("http-503", OTHER)]
+        with tempfile.TemporaryDirectory() as folder, patch("housing.multi.time.sleep") as wait:
+            status = collect(client, state, [pattern], Path(folder) / "checkpoint.json")
+        self.assertEqual(status, "http-503")
+        self.assertEqual(wait.call_count, 2)
+        self.assertEqual([call.args[0] for call in client.get.call_args_list], [URL, URL, OTHER, OTHER])
+        self.assertEqual(state["page-errors"]["detail:" + URL]["status"], "deferred")
+        self.assertEqual(state["page-errors"]["detail:" + OTHER]["status"], "stopped")
+
+    def test_retry_receives_denial_and_stops(self):
+        state = initialize(None, CONFIG)
+        pattern = prepare_patterns(state, CONFIG, "岩本町")[0]
+        pattern["pages"] = []
+        pattern["evidence"] = {URL: {}, OTHER: {}}
+        client = Mock(limit=None, count=0, delay=10)
+        client.get.side_effect = [StopSearch("http-500", URL), StopSearch("http-429", URL)]
+        with tempfile.TemporaryDirectory() as folder, patch("housing.multi.time.sleep"):
+            status = collect(client, state, [pattern], Path(folder) / "checkpoint.json")
+        self.assertEqual(status, "http-429")
+        self.assertEqual(client.get.call_count, 2)
+        entry = state["page-errors"]["detail:" + URL]
+        self.assertEqual(entry["initial-reason"], "http-500")
+        self.assertEqual(entry["reason"], "http-429")
+        self.assertEqual(entry["status"], "stopped")

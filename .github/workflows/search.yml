@@ -52,8 +52,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.ref_name }}
           INPUT_RUN: ${{ inputs.checkpoint-run-id }}
-          # 今回は調査済みの個別301で停止したrunの復元を許可する。
-          REVIEWED_RUN: "48506434509"
+          # 今回は調査済みの個別500で停止したrunの復元を許可する。
+          REVIEWED_RUN: "48507568938"
         run: |
           set -euo pipefail
           run_id="$INPUT_RUN"
@@ -89,10 +89,10 @@ jobs:
           mkdir -p local
           cp restored/local/commute-checkpoint.json local/commute-checkpoint.json
           # 確認待ち以外の失敗（HTTP拒否・通信障害等）は自動再試行しない。
-          if [[ "${{ steps.checkpoint.outputs.run-id }}" == "48506434509" ]]; then
+          if [[ "${{ steps.checkpoint.outputs.run-id }}" == "48507568938" ]]; then
             status="$(jq -r '.status' restored/output/report.json)"
             case "$status" in
-              complete|list-review-required|detail-review-required|request-limit|time-limit|http-301) ;;
+              http-500) ;;
               *) echo "::error::Previous search stopped unexpectedly: $status"; exit 1 ;;
             esac
           fi

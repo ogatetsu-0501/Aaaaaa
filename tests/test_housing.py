@@ -145,3 +145,12 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(error.exception.url, url)
         self.assertEqual(error.exception.redirect_url, "https://suumo.jp/library/example/")
         client.session.get.assert_called_once_with(url, timeout=25, allow_redirects=False)
+
+    def test_retry_after_from_server(self):
+        client = Client()
+        client.session.get = Mock(return_value=Mock(status_code=503, headers={"Retry-After": "120"}))
+        url = "https://suumo.jp/chintai/bc_123/"
+        with self.assertRaisesRegex(StopSearch, "http-503") as error:
+            client.request(url)
+        self.assertEqual(error.exception.retry_after, 120)
+        client.session.get.assert_called_once_with(url, timeout=25, allow_redirects=False)

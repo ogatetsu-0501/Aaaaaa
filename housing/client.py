@@ -1,5 +1,8 @@
 """アクセス制限とリクエスト間隔を管理する。"""
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from math import ceil
 from urllib.parse import urlsplit, urljoin, urlunsplit
 import requests
 from protego import Protego
@@ -7,12 +10,28 @@ from protego import Protego
 AGENT = "PersonalHousingSearch/1.0"
 ORIGIN = "https://suumo.jp"
 MIN_REQUEST_INTERVAL_SECONDS = 10
+RETRYABLE_SERVER_ERRORS = {"http-500", "http-502", "http-503", "http-504"}
 
 class StopSearch(RuntimeError):
-    def __init__(self, reason, url=None, redirect_url=None):
+    def __init__(self, reason, url=None, redirect_url=None, retry_after=0):
         super().__init__(reason)
         self.url = url
         self.redirect_url = redirect_url
+        self.retry_after = retry_after
+
+def retry_after_seconds(value):
+    # サーバーが指定した再試行時刻・秒数を尊重する。不明なら通常の待機時間を使う。
+    if not value:
+        return 0
+    if value.isascii() and value.isdigit():
+        return int(value)
+    try:
+        target = parsedate_to_datetime(value)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+        return max(0, ceil((target - datetime.now(timezone.utc)).total_seconds()))
+    except (ValueError, TypeError, OverflowError):
+        return 0
 
 def valid_url(url):
     p = urlsplit(url)
@@ -53,7 +72,11 @@ class Client:
                     target = urlsplit(urljoin(url, location))
                     if target.scheme in ("http", "https") and target.hostname:
                         redirect_url = urlunsplit((target.scheme, target.hostname, target.path, "", ""))
-            raise StopSearch(f"http-{response.status_code}", url, redirect_url)
+            reason = f"http-{response.status_code}"
+            retry_after = 0
+            if reason in RETRYABLE_SERVER_ERRORS:
+                retry_after = retry_after_seconds(response.headers.get("Retry-After"))
+            raise StopSearch(reason, url, redirect_url, retry_after)
         return response
 
     def get(self, url):

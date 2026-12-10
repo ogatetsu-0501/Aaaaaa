@@ -6,7 +6,7 @@ import os
 import time
 from pathlib import Path
 from .__main__ import read, write, export
-from .client import Client, StopSearch, valid_url
+from .client import Client, StopSearch, valid_url, RETRYABLE_SERVER_ERRORS
 from .commute import search_patterns, search_url, evaluate_evidence, DESTINATIONS
 from .crawl import CHECKPOINT, PROGRESS_INTERVAL, new_state, read_page
 from .parser import parse_detail, DETAIL
@@ -19,7 +19,9 @@ EXCLUDED_AREAS = {"岩本町": {"栃木県", "群馬県"}}
 # 旧runのチェックポイントと取得順を照合した結果。掲載終了とは断定しない。
 REVIEWED_REDIRECT = "https://suumo.jp/chintai/bc_100506848322/"
 DEFERRED_DETAIL_ERRORS = {"http-301", "http-302", "http-303", "http-307", "http-308", "http-404", "http-410"}
-ERROR_FIELDS = ("stage", "url", "request-url", "redirect-url", "areas", "destinations", "reason", "status")
+SERVER_RETRY_SECONDS = 60
+MAX_CONSECUTIVE_SERVER_FAILURES = 2
+ERROR_FIELDS = ("stage", "url", "request-url", "redirect-url", "areas", "destinations", "reason", "status", "initial-reason", "retry-count")
 
 def pattern_id(config):
     return config["area-code"] + "-" + config["station-code"]
@@ -74,12 +76,16 @@ def listing_index(patterns):
 def record_error(state, stage, url, patterns, error, status):
     # エラーの対象ページと実際のHTTPリクエスト先を区別して保存する。
     key = stage + ":" + url
-    state.setdefault("page-errors", {})[key] = {
+    errors = state.setdefault("page-errors", {})
+    previous = errors.get(key, {})
+    errors[key] = {
         "stage": stage, "url": url, "request-url": getattr(error, "url", None) or url,
         "redirect-url": getattr(error, "redirect_url", None) or "",
         "areas": "、".join(sorted({p["target"]["area"] for p in patterns})),
         "destinations": "、".join(sorted({p["target"]["destination"] for p in patterns})),
-        "reason": str(error), "status": status}
+        "reason": str(error), "status": status,
+        "initial-reason": previous.get("initial-reason") or previous.get("reason") or str(error),
+        "retry-count": previous.get("retry-count", 0)}
 
 def resolve_error(state, stage, url):
     entry = state.get("page-errors", {}).get(stage + ":" + url)
@@ -121,7 +127,7 @@ def export_errors(state):
         writer = csv.DictWriter(file, fieldnames=ERROR_FIELDS)
         writer.writeheader()
         for entry in errors:
-            safe = {key: "'" + value if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
+            safe = {key: "'" + value if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
                     for key, value in entry.items()}
             writer.writerow(safe)
     print(f"[エラーページ一覧] {len(errors)}件", flush=True)
@@ -135,6 +141,28 @@ def check_budget(client, deadline):
         raise StopSearch("request-limit")
     if deadline is not None and time.monotonic() >= deadline:
         raise StopSearch("time-limit")
+
+def fetch_detail_with_retry(client, state, url, matches, checkpoint, deadline):
+    # 個別物件の一時的なサーバーエラーだけを、十分な待機後に1回再試行する。
+    try:
+        return shared_detail(parse_detail(client.get(url), url))
+    except StopSearch as error:
+        is_server_error = str(error) in RETRYABLE_SERVER_ERRORS and error.url == url
+        if not is_server_error:
+            raise
+        record_error(state, "detail", url, matches, error, "retrying")
+        write(checkpoint, state)
+        delay = max(SERVER_RETRY_SECONDS, error.retry_after, client.delay if isinstance(client.delay, (int, float)) else SERVER_RETRY_SECONDS)
+        print(f"[再試行待ち] {url} / {error} / {delay}秒", flush=True)
+        if deadline is not None and time.monotonic() + delay >= deadline:
+            raise StopSearch("time-limit") from None
+        check_budget(client, deadline)
+        time.sleep(delay)
+        check_budget(client, deadline)
+        state["page-errors"]["detail:" + url]["retry-count"] += 1
+        write(checkpoint, state)
+    # 再試行は1回のみ。失敗時の判断は呼び出し元に委ねる。
+    return shared_detail(parse_detail(client.get(url), url))
 
 def collect(client, state, patterns, checkpoint, deadline=None):
     status = "complete"
@@ -181,19 +209,33 @@ def collect(client, state, patterns, checkpoint, deadline=None):
         print(f"[取得保留] {len(deferred)}件", flush=True)
         if unresolved:
             print(f"[未確定地域] {'、'.join(unresolved)}", flush=True)
+        consecutive_server_failures = 0
         for count, url in enumerate(pending, 1):
             check_budget(client, deadline)
             try:
                 if not valid_url(url) or not DETAIL.fullmatch(urlsplit(url).path):
                     raise StopSearch("invalid-detail-url")
-                # 一つの掲載IDの詳細ページは一度だけ取得する。
-                state["details"][url] = shared_detail(parse_detail(client.get(url), url))
+                # 正常取得済みの掲載IDは再取得しない。一時エラーだけ例外とする。
+                matches = [p for p, _ in index[url]]
+                state["details"][url] = fetch_detail_with_retry(client, state, url, matches, checkpoint, deadline)
             except StopSearch as error:
-                # 個別掲載の転送・不存在だけを保留する。robots.txtや一覧の異常、
-                # アクセス拒否・制限等は従来どおり全体停止とする。
-                is_deferred = str(error) in DEFERRED_DETAIL_ERRORS and error.url == url
+                reason = str(error)
+                if reason in ("request-limit", "time-limit"):
+                    raise
+                # 2物件連続の再試行失敗はサイト全体の異常を疑い停止する。
+                is_detail_error = error.url == url
+                is_server_error = is_detail_error and reason in RETRYABLE_SERVER_ERRORS
+                if is_server_error:
+                    consecutive_server_failures += 1
+                else:
+                    consecutive_server_failures = 0
+                is_persistent = consecutive_server_failures >= MAX_CONSECUTIVE_SERVER_FAILURES
+                is_unavailable = is_detail_error and reason in DEFERRED_DETAIL_ERRORS
+                is_deferred = is_unavailable or (is_server_error and not is_persistent)
                 record_error(state, "detail", url, [p for p, _ in index[url]], error,
                              "deferred" if is_deferred else "stopped")
+                if is_persistent:
+                    print(f"[連続サーバーエラー] {consecutive_server_failures}物件 / 停止", flush=True)
                 write(checkpoint, state)
                 if not is_deferred:
                     print(f"[詳細停止] {url} / {error}", flush=True)
@@ -201,6 +243,7 @@ def collect(client, state, patterns, checkpoint, deadline=None):
                 deferred.add(url)
                 print(f"[詳細保留] {url} / {error}", flush=True)
             else:
+                consecutive_server_failures = 0
                 resolve_error(state, "detail", url)
                 write(checkpoint, state)
             if count % PROGRESS_INTERVAL == 0 or count == planned:
@@ -270,7 +313,7 @@ def summarize(state, patterns, status, requests):
             "requests": requests, "areas": areas, "unique-listings": len(index),
             "details-read": sum(url in state["details"] for url in index),
             "remaining-details": sum(url not in state["details"] for url in index),
-        "unprocessed-details": sum(url not in state["details"] and url not in deferred_urls(state) for url in index),
+            "unprocessed-details": sum(url not in state["details"] and url not in deferred_urls(state) for url in index),
             "cache-size": len(state["details"]),
             "deferred-details": len(deferred_urls(state).intersection(index)),
             "page-error-count": len(state.get("page-errors", {}))}
