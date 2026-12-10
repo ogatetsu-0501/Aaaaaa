@@ -14,8 +14,8 @@ from urllib.parse import urlsplit
 
 VERSION = 2
 ROUTE_FIELDS = ("commute-minutes", "commute-transfers")
-# 利用者が岩本町検索で該当物件なしと確認した地域。秋葉原の検索条件は変更しない。
-EXCLUDED_AREAS = {"岩本町": {"栃木県", "群馬県"}}
+# 両駅の検索で利用者が対象外と確認した地域。
+EXCLUDED_AREAS = {destination: {"栃木県", "群馬県"} for destination in DESTINATIONS}
 # 旧runのチェックポイントと取得順を照合した結果。掲載終了とは断定しない。
 REVIEWED_REDIRECT = "https://suumo.jp/chintai/bc_100506848322/"
 # 利用者が物件ライブラリーへの転送を確認した掲載ID。今回の検索から除外する。
@@ -27,6 +27,8 @@ REVIEWED_EXCLUSIONS = frozenset({
     "https://suumo.jp/chintai/bc_100539674260/",
     "https://suumo.jp/chintai/bc_100535985721/",
     "https://suumo.jp/chintai/bc_100533136081/",
+    "https://suumo.jp/chintai/bc_100535441741/",
+    "https://suumo.jp/chintai/bc_100536408645/",
 })
 DEFERRED_DETAIL_ERRORS = {"http-301", "http-302", "http-303", "http-307", "http-308", "http-404", "http-410"}
 SERVER_RETRY_SECONDS = 60

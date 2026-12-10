@@ -80,16 +80,15 @@ class MultiTest(unittest.TestCase):
         self.assertEqual(status, "http-403")
         client.get.assert_not_called()
 
-    def test_excluded_areas_are_destination_specific(self):
-        # 岩本町は5都県。未確認の秋葉原側は従来の7都県を維持する。
+    def test_confirmed_excluded_areas_for_both_destinations(self):
+        # 両駅とも利用者確認済みの5都県のみを対象とする。
         state = initialize(None, CONFIG)
         first = prepare_patterns(state, CONFIG, "岩本町")
         second = prepare_patterns(state, CONFIG, "秋葉原")
         self.assertEqual({p["target"]["area"] for p in first},
                          {"東京都", "神奈川県", "埼玉県", "千葉県", "茨城県"})
-        self.assertEqual(len(second), 7)
-        self.assertIn("栃木県", {p["target"]["area"] for p in second})
-        self.assertIn("群馬県", {p["target"]["area"] for p in second})
+        self.assertEqual({p["target"]["area"] for p in second},
+                         {"東京都", "神奈川県", "埼玉県", "千葉県", "茨城県"})
 
     def test_reviewed_redirect_is_excluded_and_reported(self):
         state = initialize(None, CONFIG)
