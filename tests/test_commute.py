@@ -1,5 +1,5 @@
 import unittest
-from housing.commute import describe_form, search_url, FORM_URL
+from housing.commute import describe_form, search_url, search_form_data, FORM_URL
 import json
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -28,3 +28,15 @@ class CommuteTest(unittest.TestCase):
         self.assertEqual(len(params["md"]), 9)
         self.assertEqual(len(params["tc"]), 7)
         self.assertNotIn("0400601", params["tc"])
+
+    def test_post_form_data(self):
+        config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
+        data = search_form_data(config)
+        self.assertEqual([value for name, value in data if name == "ekInput"], ["00480", "", "", ""])
+        self.assertEqual([value for name, value in data if name == "tj"], ["80", "10", "10", "10"])
+        self.assertEqual([value for name, value in data if name == "tc"], config["equipment-codes"])
+
+    def test_submit_rejects_unapproved_action(self):
+        from housing.client import Client
+        with self.assertRaises(StopSearch):
+            Client(2).submit_commute("https://suumo.jp/chintai/", [])

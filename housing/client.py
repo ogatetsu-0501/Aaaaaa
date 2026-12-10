@@ -24,7 +24,7 @@ class Client:
         self.session = requests.Session()
         self.session.headers["User-Agent"] = AGENT
 
-    def request(self, url):
+    def request(self, url, data=None):
         # 30秒以上の間隔を空け、拒否やリダイレクトを回避しない。
         if self.count >= self.limit:
             raise StopSearch("request-limit")
@@ -33,7 +33,11 @@ class Client:
         self.count += 1
         self.last = time.monotonic()
         try:
-            response = self.session.get(url, timeout=25, allow_redirects=False)
+            # POSTは公開の通勤検索フォームの送信に限る。
+            if data is None:
+                response = self.session.get(url, timeout=25, allow_redirects=False)
+            else:
+                response = self.session.post(url, data=data, timeout=25, allow_redirects=False)
         except requests.RequestException:
             raise StopSearch("network-error") from None
         if response.status_code != 200:
@@ -41,6 +45,14 @@ class Client:
         return response
 
     def get(self, url):
+        return self.fetch(url)
+
+    def submit_commute(self, url, data):
+        if url != ORIGIN + "/jj/chintai/kensaku/FR301FB005/":
+            raise StopSearch("invalid-form-action")
+        return self.fetch(url, data)
+
+    def fetch(self, url, data=None):
         if not valid_url(url):
             raise StopSearch("invalid-url")
         if self.robots is None:
@@ -51,7 +63,7 @@ class Client:
             self.delay = max(30, self.robots.crawl_delay(AGENT) or 0)
         if not self.robots.can_fetch(url, AGENT):
             raise StopSearch("robots-disallowed")
-        response = self.request(url)
+        response = self.request(url, data)
         if "text/html" not in response.headers.get("Content-Type", "").lower():
             raise StopSearch("unexpected-content")
         return response.content

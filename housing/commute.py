@@ -1,7 +1,7 @@
 """通勤検索フォームの公開項目を調査し、条件の誤指定を防ぐ。"""
 import json
 from pathlib import Path
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit, parse_qsl
 import re
 from bs4 import BeautifulSoup
 from .client import Client, StopSearch, valid_url
@@ -50,6 +50,20 @@ def search_url(config):
               "ts": "1", "cn": "9999999", "mb": config["min-area"], "mt": "9999999",
               "kz": "1", "tc": config["equipment-codes"], "pc": "30", "page": "1"}
     return FORM_URL + "?" + urlencode(params, doseq=True)
+
+def search_form_data(config):
+    # フォームの4駅欄を送信する。使わない3駅は空欄のままにする。
+    params = parse_qsl(urlsplit(search_url(config)).query)
+    fields = []
+    for name, value in params:
+        fields.append((name, value))
+        if name in ("ekInput", "toEki"):
+            fields.extend([(name, "")] * 3)
+        elif name == "tj":
+            fields.extend([(name, "10")] * 3)
+        elif name == "nk":
+            fields.extend([(name, "-1")] * 3)
+    return fields
 
 def summarize_response(markup, url, config):
     soup = BeautifulSoup(markup, "html.parser")
@@ -103,9 +117,10 @@ def main():
     client = Client(2)
     config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
     url = search_url(config)
-    report = {"target": config, "url": url, "status": "not-started"}
+    report = {"target": config, "url": url, "method": "POST", "status": "not-started"}
     try:
-        report.update(summarize_response(client.get(url), url, config))
+        markup = client.submit_commute(FORM_URL, search_form_data(config))
+        report.update(summarize_response(markup, url, config))
     except StopSearch as error:
         report["status"] = str(error)
     report["requests"] = client.count
