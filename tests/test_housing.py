@@ -2,7 +2,7 @@
 import json
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from housing.evaluator import evaluate
 from housing.parser import amount, parse_list, parse_detail
 from housing.client import Client, StopSearch, valid_url
@@ -80,3 +80,22 @@ class ClientTest(unittest.TestCase):
         with self.assertRaisesRegex(StopSearch, "robots-disallowed"):
             client.get("https://suumo.jp/chintai/test/")
         self.assertEqual(client.count, 1)
+
+    def test_request_interval(self):
+        # 直前のリクエスト開始から10秒以上空ける。
+        client = Client(2)
+        client.session.get = Mock(return_value=Mock(status_code=200))
+        with patch("housing.client.time.monotonic", side_effect=[100, 103, 110]), patch("housing.client.time.sleep") as sleep:
+            client.request("https://suumo.jp/robots.txt")
+            client.request("https://suumo.jp/chintai/")
+        sleep.assert_called_once_with(7)
+        self.assertEqual(client.count, 2)
+
+    def test_robots_longer_interval(self):
+        # robots.txtの指定が長ければ10秒よりも優先する。
+        client = Client(2)
+        client.session.get = Mock(return_value=Mock(status_code=200, text="User-agent: *\nCrawl-delay: 25\nDisallow:"))
+        with patch("housing.client.time.monotonic", return_value=100), patch("housing.client.time.sleep") as sleep:
+            client.get("https://suumo.jp/chintai/")
+        self.assertEqual(client.delay, 25)
+        sleep.assert_called_once_with(25)

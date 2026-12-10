@@ -6,6 +6,7 @@ from protego import Protego
 
 AGENT = "PersonalHousingSearch/1.0"
 ORIGIN = "https://suumo.jp"
+MIN_REQUEST_INTERVAL_SECONDS = 10
 
 class StopSearch(RuntimeError):
     pass
@@ -19,13 +20,13 @@ class Client:
         self.limit = limit
         self.count = 0
         self.last = None
-        self.delay = 30
+        self.delay = MIN_REQUEST_INTERVAL_SECONDS
         self.robots = None
         self.session = requests.Session()
         self.session.headers["User-Agent"] = AGENT
 
     def request(self, url, data=None):
-        # 30秒以上の間隔を空け、拒否やリダイレクトを回避しない。
+        # 最低10秒間隔で直列取得し、拒否やリダイレクトを回避しない。
         if self.count >= self.limit:
             raise StopSearch("request-limit")
         if self.last is not None:
@@ -60,7 +61,7 @@ class Client:
             if "user-agent:" not in response.text.lower():
                 raise StopSearch("invalid-robots")
             self.robots = Protego.parse(response.text)
-            self.delay = max(30, self.robots.crawl_delay(AGENT) or 0)
+            self.delay = max(MIN_REQUEST_INTERVAL_SECONDS, self.robots.crawl_delay(AGENT) or 0)
         if not self.robots.can_fetch(url, AGENT):
             raise StopSearch("robots-disallowed")
         response = self.request(url, data)
