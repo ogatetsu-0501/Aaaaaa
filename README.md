@@ -1,3 +1,12 @@
-# Housing search
+# 賃貸物件検索
+Python + GitHub Actions。参考: https://zenn.dev/yamato_snow/articles/00e11d435247b3
 
-個人用の賃貸物件比較ツール。公開リポジトリには取得した物件データを保存しません。
+## 実行
+Actions の Housing search を手動実行できます。push ではテストと小規模取得（最大3リクエスト）を実行します。
+手動実行は初期値10リクエスト、最大60。結果・途中状態は housing-results Artifact に保存します。公開リポジトリでは成果物も第三者に見られ得るため写真・ログイン情報を含めません。
+実行前に利用規約・許可範囲を確認してください。robots.txtを毎回確認し、30秒間隔・単一接続・拒否/解析異常時停止。全件取得を保証しません。
+ローカル: pip install -r requirements.txt; python -m unittest discover -s tests -v; python -m housing --limit 10
+検索URLは config/urls.json、採点は config/scoring.json。local/checkpoint.json を保持して再実行すれば続きから。検索範囲変更時は退避してください。
+手動レビューは local/reviews.json に掲載URLをキーとして保存。浴室/食洗機/家具配置は bath-penalty, dishwasher-penalty, layout-penalty に0〜2、washlet/washer-pan/two-personはtrue/false、commute-minutesは実測値。未確認はnull。
+output/ に全件・星4以上のJSON/CSV/HTMLとreport.json。必須条件未確認は確認待ち。実際の通勤、駐車場空き、設備寸法は自動確定しません。
+既存38件のCSV取り込み・道路地図連携・別掲載IDの同一住戸同定・Actions間の自動再開は今後の対応です。現状はArtifactからcheckpointを取得してローカルで再開できます。

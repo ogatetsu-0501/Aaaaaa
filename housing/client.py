@@ -1,0 +1,57 @@
+"""アクセス制限とリクエスト間隔を管理する。"""
+import time
+from urllib.parse import urlsplit
+import requests
+from protego import Protego
+
+AGENT = "PersonalHousingSearch/1.0"
+ORIGIN = "https://suumo.jp"
+
+class StopSearch(RuntimeError):
+    pass
+
+def valid_url(url):
+    p = urlsplit(url)
+    return p.scheme == "https" and p.netloc == "suumo.jp" and p.path.startswith("/chintai/")
+
+class Client:
+    def __init__(self, limit):
+        self.limit = limit
+        self.count = 0
+        self.last = None
+        self.delay = 30
+        self.robots = None
+        self.session = requests.Session()
+        self.session.headers["User-Agent"] = AGENT
+
+    def request(self, url):
+        # 30秒以上の間隔を空け、拒否やリダイレクトを回避しない。
+        if self.count >= self.limit:
+            raise StopSearch("request-limit")
+        if self.last is not None:
+            time.sleep(max(0, self.delay - (time.monotonic() - self.last)))
+        self.count += 1
+        self.last = time.monotonic()
+        try:
+            response = self.session.get(url, timeout=25, allow_redirects=False)
+        except requests.RequestException:
+            raise StopSearch("network-error") from None
+        if response.status_code != 200:
+            raise StopSearch(f"http-{response.status_code}")
+        return response
+
+    def get(self, url):
+        if not valid_url(url):
+            raise StopSearch("invalid-url")
+        if self.robots is None:
+            response = self.request(ORIGIN + "/robots.txt")
+            if "user-agent:" not in response.text.lower():
+                raise StopSearch("invalid-robots")
+            self.robots = Protego.parse(response.text)
+            self.delay = max(30, self.robots.crawl_delay(AGENT) or 0)
+        if not self.robots.can_fetch(url, AGENT):
+            raise StopSearch("robots-disallowed")
+        response = self.request(url)
+        if "text/html" not in response.headers.get("Content-Type", "").lower():
+            raise StopSearch("unexpected-content")
+        return response.content

@@ -1,0 +1,14 @@
+{
+  "budget-yen": 110000,
+  "max-yen": 120000,
+  "unknown": 0.5,
+  "over-budget": 2,
+  "walk-free": 15,
+  "walk-one": 25,
+  "commute-free": 65,
+  "commute-one": 80,
+  "area-min": 45,
+  "bed-min": 6,
+  "work-min": 4.5,
+  "shared-min": 8
+}
