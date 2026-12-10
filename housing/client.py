@@ -12,7 +12,7 @@ class StopSearch(RuntimeError):
 
 def valid_url(url):
     p = urlsplit(url)
-    return p.scheme == "https" and p.netloc == "suumo.jp" and (p.path.startswith("/chintai/") or p.path == "/jj/chintai/kensaku/FR301FB005/")
+    return p.scheme == "https" and p.netloc == "suumo.jp" and (p.path.startswith("/chintai/") or p.path in ("/jj/chintai/kensaku/FR301FB005/", "/jj/chintai/ichiran/FR301FC001/"))
 
 class Client:
     def __init__(self, limit):

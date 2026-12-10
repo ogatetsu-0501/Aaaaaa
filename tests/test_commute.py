@@ -1,5 +1,5 @@
 import unittest
-from housing.commute import describe_form, search_url, search_form_data, inspect_result, FORM_URL
+from housing.commute import describe_form, search_url, search_patterns, filter_evidence, inspect_result, FORM_URL, LIST_URL
 import json
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -18,7 +18,12 @@ class CommuteTest(unittest.TestCase):
 
     def test_search_query(self):
         config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
-        params = parse_qs(urlsplit(search_url(config)).query)
+        url = search_url(config)
+        self.assertTrue(url.startswith(LIST_URL + "?"))
+        self.assertTrue(valid_url(url))
+        params = parse_qs(urlsplit(url).query)
+        self.assertEqual(params["shkr1"], ["03"])
+        self.assertEqual(params["kz"], ["1"])
         self.assertEqual(params["ta"], ["13"])
         self.assertEqual(params["ekInput"], ["00480"])
         self.assertEqual(params["tj"], ["80"])
@@ -29,12 +34,20 @@ class CommuteTest(unittest.TestCase):
         self.assertEqual(len(params["tc"]), 7)
         self.assertNotIn("0400601", params["tc"])
 
-    def test_post_form_data(self):
+    def test_search_patterns(self):
         config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
-        data = search_form_data(config)
-        self.assertEqual([value for name, value in data if name == "ekInput"], ["00480", "", "", ""])
-        self.assertEqual([value for name, value in data if name == "tj"], ["80", "10", "10", "10"])
-        self.assertEqual([value for name, value in data if name == "tc"], config["equipment-codes"])
+        patterns = search_patterns(config)
+        self.assertEqual(len(patterns), 14)
+        self.assertEqual(len({search_url(p) for p in patterns}), 14)
+        self.assertEqual(patterns[0]["destination"], "秋葉原")
+        self.assertEqual(patterns[1]["station-code"], "03950")
+        self.assertEqual(patterns[0]["area"], "東京都")
+
+    def test_filter_evidence_missing_is_not_verified(self):
+        config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
+        result = filter_evidence('<input type="checkbox" name="tc" value="0400101" checked>', config)
+        self.assertIn("tc", result["unverified-filters"])
+        self.assertIn("mb", result["unverified-filters"])
 
     def test_submit_rejects_unapproved_action(self):
         from housing.client import Client

@@ -1,13 +1,19 @@
 """通勤検索フォームの公開項目を調査し、条件の誤指定を防ぐ。"""
 import json
 from pathlib import Path
-from urllib.parse import urlencode, urljoin, urlsplit, parse_qsl
+from urllib.parse import urlencode, urlsplit, parse_qs
 import re
 from bs4 import BeautifulSoup
-from .client import Client, StopSearch, valid_url
+from .client import Client, StopSearch
 from .parser import clean, parse_list
 
 FORM_URL = "https://suumo.jp/jj/chintai/kensaku/FR301FB005/"
+LIST_URL = "https://suumo.jp/jj/chintai/ichiran/FR301FC001/"
+
+# 公開フォームと利用者の検索結果URLで確認した都県・駅コード。
+AREAS = {"東京都": "13", "神奈川県": "14", "埼玉県": "11", "千葉県": "12",
+         "茨城県": "08", "栃木県": "09", "群馬県": "10"}
+DESTINATIONS = {"秋葉原": "00480", "岩本町": "03950"}
 
 def describe_form(markup):
     soup = BeautifulSoup(markup, "html.parser")
@@ -40,71 +46,60 @@ def describe_form(markup):
         raise StopSearch("commute-form-parse-failed")
     return forms
 
+def search_patterns(config):
+    # どちらかの駅に通勤できればよいため、14通りを個別に作る。
+    return [dict(config, **{"area": area, "area-code": area_code,
+                            "destination": destination, "station-code": station_code})
+            for area, area_code in AREAS.items()
+            for destination, station_code in DESTINATIONS.items()]
+
 def search_url(config):
-    # 実フォームから確認済みの値を使う。複数選択は同じキーで送信する。
-    params = {"ar": "030", "bs": "040", "ta": config["area-code"],
-              "ekInput": config["station-code"], "toEki": config["destination"],
-              "tj": config["commute-minutes"], "nk": "-1", "cb": "0.0",
-              "ct": f'{config["max-rent-yen"] / 10000:.1f}',
-              "co": ["1", "2"], "et": "9999999", "md": config["layout-codes"],
-              "ts": "1", "cn": "9999999", "mb": config["min-area"], "mt": "9999999",
-              "kz": "1", "tc": config["equipment-codes"], "pc": "30", "page": "1"}
-    return FORM_URL + "?" + urlencode(params, doseq=True)
+    # 実際の検索結果URLに合わせ、確認済みの必須条件を追加する。
+    costs = []
+    if config["include-management"]:
+        costs.append("1")
+    if config["include-parking"]:
+        costs.append("2")
+    params = {"ar": "030", "ta": config["area-code"], "bs": "040",
+              "ekInput": config["station-code"], "tj": config["commute-minutes"],
+              "nk": "-1", "ct": f'{config["max-rent-yen"] / 10000:.1f}',
+              "cb": "0.0", "co": costs, "md": config["layout-codes"], "ts": "1",
+              "et": "9999999", "mt": "9999999", "mb": config["min-area"],
+              "cn": "9999999", "kz": "1", "tc": config["equipment-codes"],
+              "shkr1": "03", "shkr2": "03", "shkr3": "03", "shkr4": "03",
+              "fw2": "", "pc": "30"}
+    return LIST_URL + "?" + urlencode(params, doseq=True)
 
-def search_form_data(config):
-    # フォームの4駅欄を送信する。使わない3駅は空欄のままにする。
-    params = parse_qsl(urlsplit(search_url(config)).query)
-    fields = []
-    for name, value in params:
-        fields.append((name, value))
-        if name in ("ekInput", "toEki"):
-            fields.extend([(name, "")] * 3)
-        elif name == "tj":
-            fields.extend([(name, "10")] * 3)
-        elif name == "nk":
-            fields.extend([(name, "-1")] * 3)
-    return fields
-
-def summarize_response(markup, url, config):
+def filter_evidence(markup, config):
+    # 一覧側で選択済みの条件を確認する。表示のない項目は未確認とする。
     soup = BeautifulSoup(markup, "html.parser")
-    forms = describe_form(markup)
-    form = next((f for f in forms if f["id"] == "js-areaSelectForm"), None)
-    if not form:
-        raise StopSearch("unexpected-search-response")
-    # サーバーが選択を保持したか確認する。条件が失われた結果は採用しない。
-    required = {"ta": [config["area-code"]], "co": ["1", "2"],
-                "md": config["layout-codes"], "ts": ["1"], "kz": ["1"],
-                "tc": config["equipment-codes"], "et": ["9999999"], "cn": ["9999999"]}
+    expected = parse_qs(urlsplit(search_url(config)).query)
+    keys = ("ta", "ekInput", "tj", "nk", "ct", "co", "md", "ts", "et", "mb", "kz", "tc")
     selected = {}
-    for control in form["controls"]:
-        if control.get("checked"):
-            selected.setdefault(control["name"], []).append(control["value"])
-        for option in control.get("options", []):
-            if option["selected"]:
-                selected.setdefault(control["name"], []).append(option["value"])
-    mismatch = {name: {"expected": values, "actual": selected.get(name, [])}
-                for name, values in required.items() if set(values) != set(selected.get(name, []))}
-    for name, expected in (("ct", f'{config["max-rent-yen"] / 10000:.1f}'), ("mb", str(config["min-area"])), ("tj", str(config["commute-minutes"]))):
-        if expected not in selected.get(name, []):
-            mismatch[name] = {"expected": [expected], "actual": selected.get(name, [])}
-    station = soup.select_one("#js-timePanel-ekiCdText_1")
-    station_name = soup.select_one("#js-timePanel-ekiText_1")
-    if not station or station.get("value") != config["station-code"]:
-        mismatch["station-code"] = {"expected": config["station-code"], "actual": station.get("value") if station else None}
-    # 通勤検索は沿線選択を前提にしない。物件一覧の明示的な証拠だけを採用する。
-    result = inspect_result(markup, url)
-    result.update({"selected": selected,
-                   "station-name": station_name.get("value") if station_name else None,
-                   "mismatch": mismatch})
-    if mismatch:
-        result["status"] = "filter-mismatch"
-    return result
+    for node in soup.select("input[name], select[name]"):
+        name = node["name"]
+        if name not in keys:
+            continue
+        if node.name == "select":
+            options = node.select("option[selected]")
+            if not options:
+                options = node.select("option")[:1]
+            selected.setdefault(name, set()).update(o.get("value", "") for o in options)
+        elif node.get("type") in ("checkbox", "radio") and node.has_attr("checked"):
+            selected.setdefault(name, set()).add(node.get("value", ""))
+        elif node.get("type") == "hidden":
+            selected.setdefault(name, set()).add(node.get("value", ""))
+    # 空欄は未使用の通勤先として除く。複数フォームの値が混在する場合も確認待ちにする。
+    actual = {name: sorted(values - {""}) for name, values in selected.items()}
+    verified = [name for name in keys if set(actual.get(name, [])) == set(expected.get(name, []))]
+    unverified = [name for name in keys if name not in verified]
+    return {"selected": actual, "verified-filters": verified, "unverified-filters": unverified}
 
 def inspect_result(markup, url):
     soup = BeautifulSoup(markup, "html.parser")
     # 物件詳細リンクまたは明示的な0件表示がある場合だけ一覧として扱う。
     has_details = any("詳細を見る" in clean(a.get_text()) for a in soup.select("a[href]"))
-    has_zero = any(re.fullmatch(r"(?:該当物件数[：:]?\\s*)?0件", clean(n.get_text(" ")))
+    has_zero = any(re.fullmatch(r"(?:該当物件数[：:]?\s*)?0件", clean(n.get_text(" ")))
                    for n in soup.select(".pagination-parts, .paginate_count, .searchresult-count, h1, h2"))
     if has_details or has_zero:
         links, next_page, count = parse_list(markup, url)
@@ -131,21 +126,28 @@ def main():
     output.mkdir(exist_ok=True)
     client = Client(2)
     config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
-    # 前回のPOSTは条件画面を返したため、今回は公開フォームの検索操作を調査する。
-    url = FORM_URL + "?" + urlencode({"ar": "030", "bs": "040", "ta": config["area-code"]})
-    report = {"target": config, "url": url, "method": "GET", "status": "not-started"}
+    patterns = search_patterns(config)
+    # 最初の東京都×秋葉原だけ実行し、確認が取れるまで全14件には拡大しない。
+    config = patterns[0]
+    url = search_url(config)
+    report = {"target": config, "url": url, "method": "GET", "status": "not-started",
+              "pattern-count": len(patterns)}
+    (output / "commute-patterns.json").write_text(
+        json.dumps([{"area": p["area"], "destination": p["destination"], "url": search_url(p)}
+                    for p in patterns], ensure_ascii=False, indent=2), encoding="utf-8")
     try:
         markup = client.get(url)
         report.update(inspect_result(markup, url))
         if report["status"] == "property-list":
-            # 初期フォームのGETは確定条件の送信ではないため候補に採用しない。
-            report["status"] = "search-response-unverified"
+            report.update(filter_evidence(markup, config))
+            if report["unverified-filters"]:
+                report["status"] = "property-list-filters-unverified"
     except StopSearch as error:
         report["status"] = str(error)
     report["requests"] = client.count
     (output / "commute-search.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False), flush=True)
-    return 1  # フォーム診断は物件検索の完了ではない。
+    return 0 if report["status"] == "property-list" else 1
 
 if __name__ == "__main__":
     raise SystemExit(main())
