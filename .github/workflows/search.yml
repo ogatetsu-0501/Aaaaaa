@@ -32,7 +32,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: Search (bounded)
         env:
-          REQUEST_LIMIT: ${{ inputs.max-requests || '3' }}
+          REQUEST_LIMIT: ${{ inputs.max-requests || '12' }}
         run: python -m housing --limit "$REQUEST_LIMIT"
       - name: Save results and checkpoint
         if: always()
