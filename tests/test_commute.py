@@ -25,7 +25,7 @@ class CommuteTest(unittest.TestCase):
         params = parse_qs(urlsplit(url).query)
         self.assertEqual(params["shkr1"], ["03"])
         self.assertEqual(params["kz"], ["1"])
-        self.assertEqual(params["ta"], ["12"])
+        self.assertEqual(params["ta"], [config["area-code"]])
         self.assertEqual(params["ekInput"], ["03950"])
         self.assertEqual(params["et"], ["20"])
         self.assertEqual(params["tj"], ["80"])
@@ -37,17 +37,29 @@ class CommuteTest(unittest.TestCase):
         self.assertNotIn("0400601", params["tc"])
 
     def test_search_patterns(self):
-        config = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
-        patterns = search_patterns(config)
-        self.assertEqual(len(patterns), 2)
-        self.assertEqual(len({search_url(p) for p in patterns}), 2)
-        self.assertEqual({p["area"] for p in patterns}, {"千葉県"})
-        self.assertEqual({p["destination"] for p in patterns}, {"秋葉原", "岩本町"})
-        self.assertEqual(patterns[1], config)
-        for pattern in patterns:
-            params = parse_qs(urlsplit(search_url(pattern)).query)
-            self.assertEqual(params["ta"], ["12"])
-            self.assertEqual(params["et"], ["20"])
+        base = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
+        # 実行地域に依存せず、千葉県と東京都の両方の検索URLを検証する。
+        for area, area_code in (("千葉県", "12"), ("東京都", "13")):
+            with self.subTest(area=area):
+                config = dict(base, **{"area": area, "area-code": area_code,
+                                       "search-areas": [area]})
+                patterns = search_patterns(config)
+                self.assertEqual(len(patterns), 2)
+                self.assertEqual(len({search_url(p) for p in patterns}), 2)
+                self.assertEqual({p["area"] for p in patterns}, {area})
+                self.assertEqual({p["destination"] for p in patterns}, {"秋葉原", "岩本町"})
+                self.assertIn(config, patterns)
+                for pattern in patterns:
+                    params = parse_qs(urlsplit(search_url(pattern)).query)
+                    self.assertEqual(params["ta"], [area_code])
+                    self.assertEqual(params["et"], ["20"])
+
+        # 実際の設定も、設定された地域と通勤先の組み合わせを生成する。
+        patterns = search_patterns(base)
+        self.assertIn(base, patterns)
+        selected_areas = set(base["search-areas"])
+        self.assertEqual({p["area"] for p in patterns}, selected_areas)
+        self.assertEqual(len(patterns), len(selected_areas) * 2)
 
     def test_unconfigured_areas_keep_all_patterns(self):
         # 地域指定がない場合は従来の全都県検索が可能。
