@@ -7,7 +7,7 @@ Actions の Housing search を手動実行できます。push ではテスト後
 実行前に利用規約・許可範囲を確認してください。robots.txtを毎回確認し、最低10秒間隔（robots.txtでより長い間隔が指定される場合はその指定を優先）・単一接続・拒否/解析異常時停止。全件取得を保証しません。
 ローカル: pip install -r requirements.txt; python -m unittest discover -s tests -v; python -m housing --limit 10
 検索URLは config/urls.json、採点は config/scoring.json。local/checkpoint.json を保持して再実行すれば続きから。検索範囲変更時は退避してください。
-手動レビューは local/reviews.json に掲載URLをキーとして保存。浴室/食洗機/家具配置は bath-penalty, dishwasher-penalty, layout-penalty に0〜2、washlet/washer-pan/two-personはtrue/false、commute-minutesは実測値。未確認はnull。
+手動レビューは local/reviews.json に掲載URLをキーとして保存。浴室/食洗機/家具配置は bath-penalty, dishwasher-penalty, layout-penalty に0〜2、washlet/washer-pan/two-personはtrue/false、commute-minutesは実測値。未確認はnull。防水パン（washer-pan）は参考情報で、必須条件・減点対象にはしません。洗濯機の設置寸法・給排水は個別に確認してください。
 output/ に全件・星4以上のJSON/CSV/HTMLとreport.json。必須条件未確認は確認待ち。実際の通勤、駐車場空き、設備寸法は自動確定しません。
 既存38件のCSV取り込み・道路地図連携・別掲載IDの同一住戸同定は今後の対応です。通勤検索は過去のrun IDを指定して手動再開できます。
 
