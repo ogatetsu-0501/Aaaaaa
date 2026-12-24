@@ -1,5 +1,6 @@
 {
-  "area": "東京都",
+  "area": "千葉県",
+  "search-areas": ["千葉県"],
   "destination": "岩本町",
   "station-code": "03950",
   "commute-minutes": 80,
@@ -29,7 +30,7 @@
     "ガスコンロ対応",
     "駐車場あり"
   ],
-  "area-code": "13",
+  "area-code": "12",
   "layout-codes": [
     "06",
     "07",

@@ -8,12 +8,30 @@ from housing.crawl import new_state
 from housing.client import StopSearch
 from housing.multi import initialize, prepare_patterns, collect, build_rows, summarize, REVIEWED_REDIRECT
 
-CONFIG = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
+ACTIVE_CONFIG = json.loads(Path("config/commute.json").read_text(encoding="utf-8"))
+# 複数都県の既存テストには、意図的に地域制限のない設定を使う。
+CONFIG = dict(ACTIVE_CONFIG, **{"area": "東京都", "area-code": "13"})
+CONFIG.pop("search-areas")
 SCORING = json.loads(Path("config/scoring.json").read_text(encoding="utf-8"))
 URL = "https://suumo.jp/chintai/bc_123/"
 OTHER = "https://suumo.jp/chintai/bc_456/"
 
 class MultiTest(unittest.TestCase):
+    def test_active_config_searches_chiba_for_both_stations(self):
+        # 実際の設定では千葉県だけを検索し、両駅を同一状態に統合できる。
+        state = initialize(None, ACTIVE_CONFIG)
+        for destination in ("岩本町", "秋葉原"):
+            patterns = prepare_patterns(state, ACTIVE_CONFIG, destination)
+            self.assertEqual(len(patterns), 1)
+            self.assertEqual(patterns[0]["target"]["area"], "千葉県")
+            self.assertEqual(patterns[0]["target"]["destination"], destination)
+        self.assertEqual(set(state["patterns"]), {"12-03950", "12-00480"})
+
+    def test_old_area_checkpoint_is_rejected(self):
+        old_state = initialize(None, CONFIG)
+        with self.assertRaises(ValueError):
+            initialize(old_state, ACTIVE_CONFIG)
+
     def test_migrate_and_reuse(self):
         old = new_state(CONFIG)
         old["pages"] = []

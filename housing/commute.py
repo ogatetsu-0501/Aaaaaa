@@ -51,10 +51,20 @@ def describe_form(markup):
     return forms
 
 def search_patterns(config):
-    # どちらかの駅に通勤できればよいため、14通りを個別に作る。
+    # 検索対象地域を設定から選ぶ。未指定なら従来どおり全都県を対象にする。
+    configured_areas = config.get("search-areas", list(AREAS))
+    has_valid_areas = bool(configured_areas) and isinstance(configured_areas, list)
+    if not has_valid_areas:
+        raise ValueError("search-areas must be a non-empty list")
+    has_unknown_area = any(not isinstance(area, str) or area not in AREAS
+                           for area in configured_areas)
+    if has_unknown_area:
+        raise ValueError("search-areas contains an unsupported area")
+
+    # 選択した地域と両方の通勤先の組み合わせだけを生成する。
     return [dict(config, **{"area": area, "area-code": area_code,
                             "destination": destination, "station-code": station_code})
-            for area, area_code in AREAS.items()
+            for area, area_code in AREAS.items() if area in configured_areas
             for destination, station_code in DESTINATIONS.items()]
 
 def search_url(config):
