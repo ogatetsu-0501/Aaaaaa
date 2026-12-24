@@ -17,15 +17,20 @@ URL = "https://suumo.jp/chintai/bc_123/"
 OTHER = "https://suumo.jp/chintai/bc_456/"
 
 class MultiTest(unittest.TestCase):
-    def test_active_config_searches_chiba_for_both_stations(self):
-        # 実際の設定では千葉県だけを検索し、両駅を同一状態に統合できる。
-        state = initialize(None, ACTIVE_CONFIG)
-        for destination in ("岩本町", "秋葉原"):
-            patterns = prepare_patterns(state, ACTIVE_CONFIG, destination)
-            self.assertEqual(len(patterns), 1)
-            self.assertEqual(patterns[0]["target"]["area"], "千葉県")
-            self.assertEqual(patterns[0]["target"]["destination"], destination)
-        self.assertEqual(set(state["patterns"]), {"12-03950", "12-00480"})
+    def test_single_area_searches_both_stations(self):
+        # 実行地域に依存せず、千葉県・東京都それぞれで両駅の検索を同じ状態に統合する。
+        for area, area_code in (("千葉県", "12"), ("東京都", "13")):
+            with self.subTest(area=area):
+                config = dict(ACTIVE_CONFIG, **{"area": area, "area-code": area_code,
+                                                "search-areas": [area]})
+                state = initialize(None, config)
+                for destination in ("岩本町", "秋葉原"):
+                    patterns = prepare_patterns(state, config, destination)
+                    self.assertEqual(len(patterns), 1)
+                    self.assertEqual(patterns[0]["target"]["area"], area)
+                    self.assertEqual(patterns[0]["target"]["destination"], destination)
+                self.assertEqual(set(state["patterns"]),
+                                 {area_code + "-03950", area_code + "-00480"})
 
     def test_old_area_checkpoint_is_rejected(self):
         old_state = initialize(None, CONFIG)
