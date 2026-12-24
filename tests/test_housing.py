@@ -25,12 +25,22 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(result["deductions"], 3)
         self.assertFalse(result["candidate"])
     def test_required(self):
-        result = evaluate(dict(BASE, **{"washer-pan": False}), CONFIG)
+        result = evaluate(dict(BASE, **{"parking": False}), CONFIG)
         self.assertFalse(result["candidate"])
     def test_pending(self):
-        result = evaluate(dict(BASE, **{"washer-pan": None}), CONFIG)
-        self.assertIn("washer-pan", result["pending"])
+        result = evaluate(dict(BASE, **{"parking": None}), CONFIG)
+        self.assertIn("parking", result["pending"])
         self.assertEqual(result["deductions"], 0.5)
+    def test_washer_pan_is_optional(self):
+        # 防水パンの有無・未確認は採点と必須判定に影響しない。
+        for value in (True, False, None):
+            with self.subTest(washer_pan=value):
+                result = evaluate(dict(BASE, **{"washer-pan": value}), CONFIG)
+                self.assertTrue(result["candidate"])
+                self.assertEqual(result["deductions"], 0)
+                self.assertNotIn("washer-pan", result["pending"])
+                self.assertNotIn("washer-pan", result["rejected"])
+                self.assertNotIn("washer-pan", result["unknown"])
     def test_distances(self):
         result = evaluate(dict(BASE, **{"walk-minutes": 25, "commute-minutes": 80}), CONFIG)
         self.assertEqual(result["stars"], 4)
