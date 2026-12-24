@@ -19,7 +19,8 @@ def evaluate(row, config):
     required("structure", None if not structure else bool(re.search(r"\b(?:RC|SRC)\b|鉄筋コン", structure, re.I)))
     match = re.match(r"(\d+)\s*(?:S)?(?:LDK|DK|K)", row.get("layout") or "", re.I)
     required("layout", None if not match else int(match[1]) >= 2)
-    for key in ("two-person", "parking", "washer-pan"):
+    # 防水パンの有無は判定しない。洗濯機の設置寸法・給排水は個別に確認する。
+    for key in ("two-person", "parking"):
         required(key, row.get(key))
     # 不明の費用を無料とみなさない。
     parts = [row.get(k) for k in ("rent-yen", "management-yen", "parking-yen")]
