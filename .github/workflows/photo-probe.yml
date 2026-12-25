@@ -1,9 +1,8 @@
 name: Candidate photo review
 on:
   push:
+    branches: [housing-photo-review-20261225]
     paths:
-      - 'tools/photo_probe.py'
-      - 'tools/test_photo_probe.py'
       - '.github/workflows/photo-probe.yml'
   workflow_dispatch:
 permissions:
@@ -14,31 +13,69 @@ concurrency:
   cancel-in-progress: false
 jobs:
   probe:
+    name: Review rank ${{ matrix.start }}-${{ matrix.end }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    strategy:
+      # 1リクエストずつ、バッチも同時実行しない。
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        include:
+          - {start: 1, end: 120}
+          - {start: 121, end: 240}
+          - {start: 241, end: 360}
+          - {start: 361, end: 480}
+          - {start: 481, end: 589}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
-      - run: python -m unittest tools.test_photo_probe -v
-      - name: Restore completed search candidates
-        uses: actions/download-artifact@v4
+      - run: python -m unittest tools.test_photo_probe tools.test_review_all_properties -v
+      # 最新の千葉・東京の全件検索結果を取得する。候補数で絞らない。
+      - uses: actions/download-artifact@v4
         with:
           name: housing-results
-          run-id: 48550881219
+          run-id: 51556567992
           github-token: ${{ github.token }}
-          path: restored
-      - name: Check all candidate facility photos without storing image files
-        run: python -m tools.photo_probe --candidates restored/output/candidates.json --report output/photo-probe.json --count 0
-      - name: Save probe metadata only
-        if: always()
-        uses: actions/upload-artifact@v4
+          path: restored/chiba
+      - uses: actions/download-artifact@v4
         with:
-          name: candidate-photo-review
-          path: |
-            output/photo-probe.json
-            output/photo-probe.csv
-          if-no-files-found: warn
+          name: housing-results
+          run-id: 51574000644
+          github-token: ${{ github.token }}
+          path: restored/tokyo
+      - name: Review all listing photos in rank order
+        env:
+          START: ${{ matrix.start }}
+          END: ${{ matrix.end }}
+        run: |
+          sleep 10
+          python -m tools.review_all_properties \
+            --sources restored/chiba/output/all.json restored/tokyo/output/all.json \
+            --order tools/review-all-order.json --start "$START" --end "$END" \
+            --report local/review/report.json --images local/review/photos
+      # 画像は公開せず、公開鍵で暗号化されたZIPだけを残す。
+      - name: Encrypt private photo archive
+        if: ${{ always() && hashFiles('local/review/report.json') != '' }}
+        id: encrypt
+        run: |
+          set -euo pipefail
+          mkdir -p encrypted
+          python -m zipfile -c local/review.zip local/review/
+          python -m zipfile -t local/review.zip
+          openssl cms -encrypt -binary -aes-256-gcm \
+            -in local/review.zip -outform DER \
+            -out encrypted/review.zip.cms tools/review-all-recipient.pem
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.encrypt.outcome == 'success' }}
+        with:
+          name: all-photos-review-${{ matrix.start }}-${{ matrix.end }}
+          path: encrypted/review.zip.cms
+          if-no-files-found: error
           retention-days: 7
+      - name: Remove plaintext photo files
+        if: always()
+        run: rm -rf local/review local/review.zip
